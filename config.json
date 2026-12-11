@@ -1,0 +1,122 @@
+{
+ "marketplace": "DE",
+ "break_even_note": "Gewinnschwelle inkl. MwSt. ca. 36 % ACOS (Scale Insights rechnet ohne MwSt. mit ca. 46 %)",
+ "products": [
+  {
+   "key": "kamin",
+   "name": "Kaminscheibenreiniger",
+   "asin": "B0CCSD5HN2",
+   "parent_asin": "B0CCSB1V3L",
+   "sku": "OL4-1",
+   "keywords": [
+    "kaminscheibenreiniger",
+    "kaminglasreiniger",
+    "kaminscheibenreiniger spray",
+    "kaminreiniger scheibe",
+    "kamin glas reiniger",
+    "kaminzubehör",
+    "kaminreiniger",
+    "kaminofen reiniger",
+    "kaminglas reiniger",
+    "kamin reiniger glas"
+   ],
+   "break_even_acos": 36,
+   "variant_asins": [
+    "B0CCS8BN52",
+    "B0CCS75K2T"
+   ],
+   "variant_labels": [
+    "2er",
+    "3er"
+   ],
+   "portfolio_id": "109379740604006"
+  },
+  {
+   "key": "schimmel",
+   "name": "Schimmelentferner",
+   "asin": "B0HG6CJF8Q",
+   "parent_asin": "B0HG639V9J",
+   "sku": "482731",
+   "keywords": [
+    "schimmelentferner",
+    "schimmel entferner",
+    "schimmelentferner bad",
+    "schimmelspray",
+    "schimmelentferner silikonfugen",
+    "schimmelentferner wand",
+    "anti schimmel spray",
+    "schimmelspray für wände",
+    "schimmel fugen entferner",
+    "schimmelentferner dusche"
+   ],
+   "break_even_acos": null,
+   "variant_asins": [
+    "B0HGMGV9YR"
+   ],
+   "variant_labels": [
+    "2er"
+   ],
+   "portfolio_id": "204584012407621"
+  },
+  {
+   "key": "grill",
+   "name": "Grillpflegespray",
+   "asin": "B0D5V9C6WF",
+   "parent_asin": "B0D5RGV1QV",
+   "sku": "OL5-1-1",
+   "keywords": [
+    "trennspray grill",
+    "fetttrennspray grill",
+    "grill spray",
+    "gusseisen pflegespray",
+    "grill fettspray",
+    "trennspray",
+    "gusseisen reiniger",
+    "trennfettspray",
+    "fetttrennspray",
+    "fettspray grill"
+   ],
+   "break_even_acos": null,
+   "variant_asins": [
+    "B0F8R8CMMV",
+    "B0F8R8C61G"
+   ],
+   "variant_labels": [
+    "2er",
+    "3er"
+   ],
+   "portfolio_id": "55258506556955"
+  },
+  {
+   "key": "etikett",
+   "name": "Etikettenlöser",
+   "asin": "B0C5JZKTRL",
+   "parent_asin": "B0C5JYHRN4",
+   "sku": "OL-1-1",
+   "keywords": [
+    "etikettenlöser",
+    "etiketten entferner",
+    "aufkleber entferner",
+    "klebereste entferner",
+    "kleberentferner",
+    "klebstoffentferner",
+    "etikettenentferner",
+    "kleber entferner",
+    "klebereste entferner fensterrahmen",
+    "kleberlöser"
+   ],
+   "break_even_acos": null,
+   "variant_asins": [
+    "B0C7WBJF95",
+    "B0C7WG5FK5",
+    "B0D5RFJRJD"
+   ],
+   "variant_labels": [
+    "2er",
+    "3er",
+    "6er"
+   ],
+   "portfolio_id": "43048889221463"
+  }
+ ]
+}

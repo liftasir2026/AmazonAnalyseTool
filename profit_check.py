@@ -1,0 +1,137 @@
+#!/usr/bin/env python3
+"""Profit-Check am Nachmittag (geplante Aufgabe 14:00): heutiger Stand je Artikel.
+
+Werbekosten kommen direkt aus der Amazon Ads API (Report spAdvertisedProduct für heute, alle beworbenen ASINs),
+weil Sellerboard die Werbekosten des laufenden Tages erst mit Stunden Verzug nachzieht. Alles andere
+(Umsatz, Einheiten, USt, Wareneinsatz, Rabatte, Provision, FBA-Gebühr) kommt aus Sellerboard (heute bis jetzt).
+
+Eingabe: tmp/sellerboard_today.json – vom Lauf über den Sellerboard-Connector geschrieben, Format wie tmp/sellerboard.json:
+  {"fetched": "YYYY-MM-DD", "fields": [...], "periods": {"today": {"from": D, "to": D, "rows": {ASIN: [...]}}}}
+Ausgabe: data/today.json = {"generated", "date", "products": {key: {...heute..., "variants": [...], "week": {...}}}}
+  Gewinn heute = Sellerboard-Gewinn ohne Sellerboard-Werbung − Werbekosten laut Amazon.
+  week = Kalenderwoche Mo…gestern (profit.w aus latest.json) + heute, Prognose bis Sonntag mit Tagesschnitt 14 T.
+
+Aufruf: python3 profit_check.py            (Ads-Report holen + zusammenführen)
+        python3 profit_check.py --no-ads   (nur zusammenführen, Werbekosten aus Sellerboard)
+"""
+import datetime, gzip, json, os, re, sys, time, urllib.error, urllib.request
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import ads_daily  # cfg(), token(), req()
+from sellerboard_merge import summed, metrics, FIELDS
+
+
+def ads_today(day):
+    c = ads_daily.cfg(); tok = ads_daily.token(c)
+    body = {'name': f'profit-check-{day}-{int(time.time())}', 'startDate': day, 'endDate': day,
+            'configuration': {'adProduct': 'SPONSORED_PRODUCTS', 'groupBy': ['advertiser'], 'reportTypeId': 'spAdvertisedProduct',
+                              'timeUnit': 'SUMMARY', 'format': 'GZIP_JSON',
+                              'columns': ['advertisedAsin', 'impressions', 'clicks', 'cost', 'purchases7d', 'sales7d']}}
+    # Report-ID merken: ein zweiter Lauf am selben Tag fragt denselben Report weiter ab statt neu anzufordern
+    rf = os.path.join(HERE, 'tmp', 'ads_today_report.json')
+    saved = json.load(open(rf)) if os.path.exists(rf) else {}
+    if saved.get('day') == day and time.time() - saved.get('ts', 0) < 3 * 3600:
+        rid = saved['id']
+    else:
+        try:
+            rid = ads_daily.req(c, tok, 'POST', '/reporting/reports', body, 'application/vnd.createasyncreportrequest.v3+json')['reportId']
+        except urllib.error.HTTPError as e:
+            # 425 = gleicher Report schon angefordert; Amazon nennt dessen ID ("duplicate of : <id>")
+            m = re.search(r'([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})', e.read().decode('utf-8', 'replace')) if e.code == 425 else None
+            if not m:
+                raise
+            rid = m.group(1)
+        json.dump({'day': day, 'id': rid, 'ts': time.time()}, open(rf, 'w'))
+    t0 = time.time(); refreshed = False
+    while True:  # bis 45 Minuten; Amazon braucht für den laufenden Tag oft > 15 Min.
+        st = ads_daily.req(c, tok, 'GET', f'/reporting/reports/{rid}')
+        if st['status'] == 'COMPLETED':
+            break
+        if st['status'] == 'FAILED':
+            raise RuntimeError('Ads-Report fehlgeschlagen: ' + str(st.get('failureReason')))
+        if time.time() - t0 > 45 * 60:
+            raise RuntimeError('Ads-Report nach 45 Min. nicht fertig')
+        if not refreshed and time.time() - t0 > 25 * 60:
+            tok = ads_daily.token(c); refreshed = True  # Zugriffstoken läuft nach ~60 Min. ab
+        time.sleep(15)
+    with urllib.request.urlopen(st['url'], timeout=60) as r:
+        rows = json.loads(gzip.decompress(r.read()))
+    out = {}
+    for x in rows:
+        d = out.setdefault(x['advertisedAsin'], {'cost': 0.0, 'clicks': 0, 'orders': 0, 'sales': 0.0})
+        d['cost'] = round(d['cost'] + (x.get('cost') or 0), 2); d['clicks'] += x.get('clicks') or 0
+        d['orders'] += x.get('purchases7d') or 0; d['sales'] = round(d['sales'] + (x.get('sales7d') or 0), 2)
+    return out
+
+
+def main():
+    src = os.path.join(HERE, 'tmp', 'sellerboard_today.json')
+    sb = json.load(open(src))
+    per = sb['periods']['today']; day = per['to']
+    fl = sb.get('fields') or FIELDS
+    ads, ads_err = None, None
+    if '--no-ads' not in sys.argv:
+        try:
+            ads = ads_today(day)
+        except Exception as e:  # Sellerboard-Werte trotzdem zeigen
+            ads_err = str(e)
+    conf = json.load(open(os.path.join(HERE, 'config.json')))
+    latest = json.load(open(os.path.join(HERE, 'data', 'latest.json')))
+    lp = {p['key']: p for p in latest['products']}
+    res = {}
+    for pc in conf['products']:
+        labels = pc.get('variant_labels') or []
+        variants = [(pc['asin'], '1er')] + [(a, labels[i] if i < len(labels) else a) for i, a in enumerate(pc.get('variant_asins') or [])]
+
+        def calc(asins):
+            s = summed(per['rows'], asins, fl)
+            sb_ads = s['ads']
+            amz = sum((ads or {}).get(a, {}).get('cost', 0) for a in asins) if ads is not None else None
+            if amz is not None:
+                s['ads'] = -amz
+            m = metrics(s)
+            m['ads_sellerboard'] = round(sb_ads, 2)
+            m['ads_amazon'] = round(-amz, 2) if amz is not None else None
+            m['ad_clicks'] = sum((ads or {}).get(a, {}).get('clicks', 0) for a in asins) if ads is not None else None
+            m['ad_sales'] = round(sum((ads or {}).get(a, {}).get('sales', 0) for a in asins), 2) if ads is not None else None
+            return m
+
+        m = calc([a for a, _ in variants])
+        m['variants'] = [dict(calc([a]), asin=a, label=l) for a, l in variants]
+        # Woche: Mo…gestern aus dem Morgenlauf + heute
+        p = lp.get(pc['key']) or {}
+        pf = p.get('profit') or {}
+        w, p14 = pf.get('w'), pf.get('14')
+        d = datetime.date.fromisoformat(day)
+        mon = d - datetime.timedelta(days=d.weekday())
+        rest = 6 - d.weekday()  # volle Tage nach heute bis Sonntag
+        week = None
+        if w and w.get('from') == mon.isoformat():
+            wnet, wsales = w['net'], w['sales']
+        elif d.weekday() == 0:  # Montag: Woche beginnt heute
+            wnet, wsales = 0.0, 0.0
+        else:
+            wnet = wsales = None
+        if wnet is not None:
+            week = {'from': mon.isoformat(), 'to': day, 'net': round(wnet + m['net'], 2), 'sales': round(wsales + m['sales'], 2)}
+            if p14:
+                # heute ist erst teilweise vorbei: Rest des Tages nicht hochrechnen, nur volle Resttage mit Tagesschnitt 14 T.
+                week['fc_net'] = round(week['net'] + p14['net'] / 14 * rest, 2)
+                week['fc_sales'] = round(week['sales'] + p14['sales'] / 14 * rest, 2)
+                week['rest_days'] = rest
+        m['week'] = week
+        res[pc['key']] = m
+    out = {'generated': datetime.datetime.now().strftime('%d.%m.%Y %H:%M'), 'date': day,
+           'ads_source': 'Amazon Ads API' if ads is not None else 'Sellerboard', 'ads_error': ads_err, 'products': res}
+    json.dump(out, open(os.path.join(HERE, 'data', 'today.json'), 'w'), ensure_ascii=False, indent=1)
+    for k, m in res.items():
+        wk = m['week'] or {}
+        print(f"{k}: Umsatz {m['sales']} € · Einheiten {m['units']} · Werbung Amazon {m['ads_amazon']} € (Sellerboard {m['ads_sellerboard']} €) · Gewinn {m['net']} € · Woche {wk.get('net')} € → Prognose {wk.get('fc_net')} €")
+    if ads_err:
+        print('Werbekosten aus Sellerboard, Ads-API-Fehler:', ads_err)
+    print('ok')
+
+
+if __name__ == '__main__':
+    main()

@@ -1,0 +1,1012 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <link rel="icon" href="/tools/favicon.svg" type="image/svg+xml">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Amazon Artikel-Analyse</title>
+  <script>try { document.documentElement.dataset.theme = localStorage.getItem('analyse_theme') || 'dark'; } catch (e) { document.documentElement.dataset.theme = 'dark'; }</script>
+  <style>
+    :root, :root[data-theme="light"] {
+      --bg: #f0f2f5; --panel: #fff; --panel2: #f7f8fa; --panel3: #fafbfc; --text: #1a1a2e; --text2: #444; --th: #555; --muted: #888;
+      --border: #e7e9ee; --border2: #f0f1f4; --border3: #e3e6ea; --input: #fff; --inputb: #ccd;
+      --tab: #e6e9ee; --tabtext: #333; --tabb: #d5d9e0;
+      --green: #2e9e50; --red: #d64545; --yellow: #c98a00; --link: #2a5bd7;
+      --hl: #fff7e8; --mk: #fbf7ef; --kpi: #232f3e;
+      --okbg: #232f3e; --oktext: #fff;
+      --disc-bg: #fff6e0; --disc-b: #f0d58c; --disc-t: #6b4e00;
+      --p-hoch-bg: #fde4e4; --p-hoch: #b42318; --p-mittel-bg: #fff1d6; --p-mittel: #9a6700; --p-niedrig-bg: #e3f4e8; --p-niedrig: #1e7b3c;
+      --p-blue-bg: #e8eefc; --p-blue: #2b4fb3; --p-grey-bg: #eee; --p-grey: #666; --brand-bg: #eef1f5; --brand: #333;
+      --chg-bg: #fff1cc; --chg: #7a4b00; --c-sess: #c9d3e3; --c-line: #232f3e; --shadow: 0 2px 12px rgba(0,0,0,.06);
+      color-scheme: light;
+    }
+    :root[data-theme="dark"] {
+      --bg: #0f1419; --panel: #171d25; --panel2: #1e2530; --panel3: #1a212b; --text: #e6e9ef; --text2: #c3cad5; --th: #a3acb9; --muted: #8b95a5;
+      --border: #2b3440; --border2: #232b36; --border3: #2f3946; --input: #1e2530; --inputb: #3a4554;
+      --tab: #1a212b; --tabtext: #b8c0cc; --tabb: #2b3440;
+      --green: #4cc38a; --red: #ff6b6b; --yellow: #e3b341; --link: #6ea8ff;
+      --hl: rgba(255,153,0,.12); --mk: #1d2129; --kpi: #1e2733;
+      --okbg: #f90; --oktext: #111;
+      --disc-bg: #2e2612; --disc-b: #5c4a14; --disc-t: #f0d58c;
+      --p-hoch-bg: #4a1d1d; --p-hoch: #ff9b9b; --p-mittel-bg: #43341a; --p-mittel: #f2c46b; --p-niedrig-bg: #17372a; --p-niedrig: #7dd8a5;
+      --p-blue-bg: #1c2a4a; --p-blue: #9bb8ff; --p-grey-bg: #2a313b; --p-grey: #aab3bf; --brand-bg: #2a313b; --brand: #d3d9e2;
+      --chg-bg: #4a3a10; --chg: #ffd98a; --c-sess: #4a5a73; --c-line: #e6e9ef; --shadow: 0 2px 12px rgba(0,0,0,.4);
+      color-scheme: dark;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); min-height: 100vh; -webkit-text-size-adjust: 100%; }
+    a { color: var(--link); }
+    header { background: linear-gradient(135deg, #232f3e 0%, #37475a 100%); color: #fff; padding: 18px 32px; display: flex; align-items: center; gap: 16px; flex-wrap: wrap; box-shadow: 0 2px 8px rgba(0,0,0,0.3); }
+    header h1 { font-size: 21px; font-weight: 700; }
+    header p { font-size: 13px; opacity: .7; margin-top: 2px; }
+    .header-left { flex: 1; min-width: 220px; }
+    .header-right { display: flex; gap: 10px; align-items: center; font-size: 13px; flex-wrap: wrap; }
+    select { font: inherit; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--inputb); background: var(--input); color: var(--text); }
+    header select { background: #fff; color: #1a1a2e; border-color: #ccd; }
+    a.back { color: #ffb84d; text-decoration: none; font-size: 13px; }
+    .thm { font: inherit; font-size: 15px; line-height: 1; padding: 6px 9px; border-radius: 8px; border: 1px solid rgba(255,255,255,.3); background: transparent; color: #fff; cursor: pointer; }
+    nav.tabs { display: flex; gap: 6px; padding: 14px 32px 0; flex-wrap: wrap; }
+    nav.tabs button { font: inherit; font-size: 14px; padding: 9px 16px; border: 1px solid var(--tabb); border-bottom: none; border-radius: 10px 10px 0 0; background: var(--tab); color: var(--tabtext); cursor: pointer; white-space: nowrap; }
+    nav.tabs button.active { background: var(--panel); color: var(--text); font-weight: 700; border-color: #f90; box-shadow: inset 0 3px 0 #f90; }
+    .container { padding: 0 32px 40px; }
+    .panel { background: var(--panel); border-radius: 0 12px 12px 12px; padding: 22px 24px; box-shadow: var(--shadow); }
+    .empty { padding: 40px; text-align: center; color: var(--muted); }
+    .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); background: var(--kpi); color: #fff; border-radius: 12px; overflow: hidden; margin-bottom: 22px; }
+    .kpi { padding: 14px 18px; border-right: 1px solid rgba(255,255,255,.1); min-width: 0; }
+    .kpi .l { font-size: 11px; opacity: .6; text-transform: uppercase; letter-spacing: .5px; }
+    .kpi .v { font-size: 22px; font-weight: 800; margin-top: 4px; }
+    .kpi .s { font-size: 12px; opacity: .55; margin-top: 2px; }
+    .green { color: var(--green); } .red { color: var(--red); } .yellow { color: var(--yellow); } .muted { color: var(--muted); }
+    .kpi .green { color: #6bcb77; } .kpi .red { color: #ff6b6b; } .kpi .yellow { color: #ffd93d; }
+    .kpi .goal { font-weight: 700; opacity: 1; } .kpi .goal.ok { color: #6bcb77; } .kpi .goal.no { color: #ff8a8a; }
+    .kpi .s:has(.goal) { opacity: .85; }
+    .kpi .l .tl { background: none; border: 0; color: inherit; opacity: .9; cursor: pointer; padding: 2px 3px; margin-left: 2px; vertical-align: -2px; border-radius: 4px; }
+    .kpi .l .tl:hover { opacity: 1; background: rgba(255,255,255,.14); }
+    .kpi .trend { font-size: 12px; font-weight: 700; margin-left: 6px; white-space: nowrap; vertical-align: 3px; }
+    .kpi .trend.good { color: #6bcb77; } .kpi .trend.bad { color: #ff8a8a; } .kpi .trend.flat, .kpi .trend.na { color: rgba(255,255,255,.55); }
+    .kpi .cv { margin-top: 7px; font-size: 13px; } .kpi .cv .cl { display: inline-block; min-width: 70px; opacity: .65; font-size: 12px; }
+    .kpi .cv b { font-size: 15px; } .kpi .cv .tl { background: none; border: 0; color: inherit; opacity: .75; cursor: pointer; padding: 1px 3px; vertical-align: -2px; border-radius: 4px; }
+    .kpi .cv .tl:hover { opacity: 1; background: rgba(255,255,255,.14); } .kpi .cv .trend { vertical-align: 1px; margin-left: 3px; }
+    .kpi .cs { font-size: 11px; opacity: .55; }
+    .kpi .spk { margin-top: 8px; } .kpi .spk svg { width: 100%; height: 26px; display: block; overflow: visible; }
+    .kpi .spk polyline { fill: none; stroke: rgba(255,255,255,.35); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+    .kpi .spk circle { fill: rgba(255,255,255,.6); } .kpi .spk circle.good { fill: #6bcb77; } .kpi .spk circle.bad { fill: #ff8a8a; }
+    .kpi .spv { display: flex; justify-content: space-between; font-size: 10.5px; margin-top: 2px; gap: 4px; }
+    .kpi .spv span { opacity: .75; text-align: center; white-space: nowrap; } .kpi .spv span:first-child { text-align: left; } .kpi .spv span:last-child { text-align: right; opacity: 1; font-weight: 700; }
+    .kpi .spv span.good { color: #6bcb77; } .kpi .spv span.bad { color: #ff8a8a; } .kpi .spv i { display: block; font-style: normal; opacity: .55; font-weight: 400; font-size: 9.5px; color: #fff; }
+    .kpi .cv { white-space: nowrap; } .kpi .cv .cs { white-space: normal; } .kpi .cv.first { margin-top: 10px; }
+    .kpiwrap { background: var(--kpi); border-radius: 12px; overflow: hidden; margin-bottom: 22px; }
+    .kpiwrap .kpis { margin: 0; border-radius: 0; background: none; } .kpiwrap .kpis.r2 { border-top: 1px solid rgba(255,255,255,.1); }
+    .kpi .fcl { font-size: 12px; margin-top: 6px; opacity: .9; line-height: 1.45; } .kpi .fcl b { font-size: 13px; } .kpi .muted2 { opacity: .55; }
+    .kpi .spk circle.fc { fill: var(--kpi); stroke: #fff; stroke-width: 1.3; stroke-dasharray: 2 1.5; } .tdot.fc { fill: var(--panel) !important; stroke: var(--muted); stroke-dasharray: 3 2; }
+    .todaybox { background: var(--kpi); color: #fff; border-radius: 12px; padding: 12px 18px 14px; margin-bottom: 10px; border-left: 4px solid #ff9900; }
+    .todaybox .td-h { font-size: 12px; text-transform: uppercase; letter-spacing: .5px; font-weight: 700; margin-bottom: 8px; } .todaybox .td-h .muted2 { text-transform: none; letter-spacing: 0; font-weight: 400; opacity: .6; }
+    .todaybox .td-g { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 8px 22px; }
+    .todaybox .td-l { font-size: 11px; opacity: .6; text-transform: uppercase; letter-spacing: .5px; } .todaybox .td-v { font-size: 18px; font-weight: 800; margin-top: 2px; }
+    .todaybox .td-s { font-size: 12px; opacity: .8; margin-top: 2px; } .todaybox .green { color: #6bcb77; } .todaybox .red { color: #ff8a8a; } .todaybox .muted2 { opacity: .6; font-weight: 400; font-size: 12px; }
+    .todaybox .td-h { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; } .todaybox .td-h .td-t { flex: 1 1 auto; min-width: 0; }
+    .todaybox .td-btn { background: #ff9900; color: #111; border: 0; border-radius: 8px; padding: 6px 12px; font: inherit; font-size: 12px; font-weight: 700; text-transform: none; letter-spacing: 0; cursor: pointer; white-space: nowrap; }
+    .todaybox .td-btn:disabled { opacity: .55; cursor: default; } .todaybox .td-note { font-size: 12px; opacity: .75; margin-top: 8px; } .todaybox .td-err { color: #ff8a8a; }
+    #trendModal { position: fixed; inset: 0; background: rgba(0,0,0,.45); z-index: 100; display: flex; align-items: center; justify-content: center; padding: 16px; }
+    #trendModal[hidden] { display: none; }
+    .tm { background: var(--panel); color: var(--text); border-radius: 12px; padding: 16px 18px 14px; width: 100%; max-width: 700px; box-shadow: 0 10px 40px rgba(0,0,0,.3); }
+    .tm-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+    .tm-h { font-weight: 700; font-size: 15px; } .tm-x { background: none; border: 0; font-size: 22px; line-height: 1; cursor: pointer; color: var(--muted); padding: 0 4px; }
+    .tchart { width: 100%; height: auto; display: block; overflow: visible; }
+    .tline { fill: none; stroke: var(--muted); stroke-width: 2; }
+    .tdot { fill: var(--muted); stroke: var(--panel); stroke-width: 2; } .tdot.good { fill: #2e9e47; } .tdot.bad { fill: #d64545; }
+    .tval { font-size: 12px; font-weight: 700; fill: var(--text); } .tlab { font-size: 11px; fill: var(--muted); }
+    .tgoal { stroke: #e8a33d; stroke-width: 1.2; stroke-dasharray: 5 4; } .tgl { font-size: 11px; fill: #c98a2a; }
+    h2 { font-size: 16px; margin: 26px 0 10px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    h2 .hint, .hint { font-size: 12px; font-weight: 400; color: var(--muted); }
+    .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 22px; }
+    .tw { overflow-x: auto; border: 1px solid var(--border); border-radius: 10px; -webkit-overflow-scrolling: touch; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th { background: var(--panel2); text-align: left; padding: 9px 10px; font-weight: 600; color: var(--th); white-space: nowrap; border-bottom: 1px solid var(--border); }
+    td { padding: 8px 10px; border-bottom: 1px solid var(--border2); white-space: nowrap; }
+    tr:last-child td { border-bottom: none; }
+    td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+    td.wrap { white-space: normal; min-width: 200px; }
+    .today { background: var(--hl); font-weight: 700; }
+    .pill { display: inline-block; padding: 2px 8px; border-radius: 99px; font-size: 11px; font-weight: 700; }
+    .pill.hoch { background: var(--p-hoch-bg); color: var(--p-hoch); } .pill.mittel { background: var(--p-mittel-bg); color: var(--p-mittel); } .pill.niedrig { background: var(--p-niedrig-bg); color: var(--p-niedrig); }
+    .pill.brand { background: var(--brand-bg); color: var(--brand); }
+    .reco { border: 1px solid var(--border); border-left: 4px solid #f90; border-radius: 10px; padding: 12px 14px; margin-bottom: 10px; }
+    .reco .t { font-weight: 700; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    .reco .d { font-size: 13px; color: var(--text2); margin-top: 4px; line-height: 1.45; }
+    .chart { width: 100%; height: 170px; }
+    .legend { font-size: 12px; color: var(--muted); display: flex; gap: 14px; margin-top: 6px; flex-wrap: wrap; }
+    .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
+    .notes { font-size: 12px; color: var(--muted); margin-top: 18px; line-height: 1.5; }
+    .ours { background: var(--hl); font-weight: 600; }
+    .act { border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; margin-bottom: 10px; display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: center; }
+    .act .t { font-weight: 700; }
+    .act .d { font-size: 13px; color: var(--text2); margin-top: 3px; line-height: 1.4; }
+    .act .meta { font-size: 11px; color: var(--muted); margin-top: 3px; }
+    .act .ctl { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
+    input { font: inherit; background: var(--input); color: var(--text); border: 1px solid var(--inputb); border-radius: 8px; padding: 4px 6px; }
+    .act input { width: 80px; padding: 6px 8px; text-align: right; }
+    .act select { padding: 5px 8px; }
+    .btn { font: inherit; font-size: 13px; padding: 7px 12px; border-radius: 8px; border: 1px solid var(--inputb); background: var(--input); color: var(--text); cursor: pointer; }
+    .btn.ok { background: var(--okbg); color: var(--oktext); border-color: var(--okbg); }
+    .btn:disabled { opacity: .5; cursor: wait; }
+    .pbtn { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 6px; }
+    .st { font-size: 12px; font-weight: 700; padding: 3px 8px; border-radius: 99px; }
+    .st.executed { background: var(--p-niedrig-bg); color: var(--p-niedrig); } .st.rejected { background: var(--p-grey-bg); color: var(--p-grey); }
+    .st.undone { background: var(--p-blue-bg); color: var(--p-blue); } .st.drift, .st.error { background: var(--p-hoch-bg); color: var(--p-hoch); }
+    .act.done { opacity: .75; }
+    .rk .mk { background: var(--mk); }
+    .rk tr.kwrow td { border-top: 2px solid var(--border3); }
+    .rk tr.camprow > td { padding: 2px 8px 10px 22px; background: var(--panel3); }
+    .rk tr.varrow > td { font-size: 12px; padding-top: 4px; padding-bottom: 4px; background: var(--panel3); }
+    .rk tr.varrow > td:first-child { padding-left: 22px; }
+    .rk tr.varrow.none > td { color: var(--muted); }
+    .ct { width: 100%; font-size: 12px; }
+    .ct th, .ct td { padding: 3px 6px; }
+    .onoff { font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 99px; vertical-align: 1px; }
+    .onoff.on { background: var(--p-niedrig-bg); color: var(--p-niedrig); } button.onoff { border: 0; cursor: pointer; font-family: inherit; } button.onoff:hover { outline: 1px solid currentColor; } .onoff.off { background: var(--p-hoch-bg); color: var(--p-hoch); }
+    .ren { border: 0; background: none; cursor: pointer; color: var(--muted); font-size: 13px; padding: 0 2px; }
+    .ren:hover { color: var(--text); }
+    .disc { background: var(--disc-bg); border: 1px solid var(--disc-b); color: var(--disc-t); font-size: 12px; padding: 7px 10px; border-radius: 8px; margin: 6px 0; }
+    tr.isoff td { color: var(--muted); }
+    table.ct tr.isoff { display: none; } table.ct.showoff tr.isoff { display: table-row; }
+    table.ct tr.offtgl td { padding-top: 4px; border-bottom: 0; }
+    .chg { display: inline-block; font-size: 10px; font-weight: 700; color: var(--chg); background: var(--chg-bg); border-radius: 8px; padding: 1px 6px; margin-left: 4px; }
+    .loglink { font-size: 11px; color: var(--link); cursor: pointer; text-decoration: underline; background: none; border: 0; padding: 0; margin-left: 6px; }
+    tr.waschg > td:first-child { box-shadow: inset 3px 0 0 #f0b429; }
+    #logmodal { position: fixed; inset: 0; background: rgba(0,0,0,.5); display: none; align-items: flex-start; justify-content: center; z-index: 50; padding: 40px 16px; overflow: auto; }
+    #logmodal .box { background: var(--panel); color: var(--text); border-radius: 10px; max-width: 900px; width: 100%; padding: 16px 18px; box-shadow: 0 10px 40px rgba(0,0,0,.35); overflow-x: auto; }
+    #logmodal table { width: 100%; border-collapse: collapse; font-size: 13px; } #logmodal td, #logmodal th { padding: 5px 6px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
+    details.sec { border: 1px solid var(--border); border-radius: 10px; margin: 18px 0 0; background: var(--panel); }
+    details.sec > summary { list-style: none; cursor: pointer; padding: 10px 14px; }
+    details.sec > summary::-webkit-details-marker { display: none; }
+    .brt { display: inline-block; transition: transform .15s; opacity: .6; } details[open] > summary .brt { transform: rotate(90deg); }
+    details.sec > summary:hover { background: var(--panel3); border-radius: 10px; }
+    details.sec > summary h2 { margin: 0; }
+    details.sec .tgl2 { color: var(--muted); font-size: 12px; display: inline-block; transition: transform .15s; }
+    details.sec[open] .tgl2 { transform: rotate(90deg); }
+    details.sec .cnt { font-size: 13px; font-weight: 600; color: var(--muted); }
+    details.sec:not([open]) .hint { display: none; }
+    details.sec .secb { padding: 0 14px 14px; }
+        /* Kennzahlen */
+    .kz td, .kz th { vertical-align: top; }
+    .kz tbody.grp > tr:first-child > td { border-top: 1px solid var(--border3); }
+    .kz .v1 { font-weight: 700; font-size: 14px; }
+    .kz .v2 { font-size: 11px; color: var(--muted); margin-top: 2px; line-height: 1.45; font-weight: 400; }
+    .kz tr.sum { cursor: pointer; }
+    .kz tr.sum:hover > td { background: var(--panel3); }
+    .kz .tgl { position: absolute; left: 7px; top: 10px; width: 12px; color: var(--muted); font-size: 11px; transition: transform .15s; }
+    .kz tr.sum > td:first-child { padding-left: 22px; }
+    .kz tbody.grp > tr:first-child > td:first-child { padding-left: 22px; }
+    .kz tbody.open .tgl { transform: rotate(90deg); }
+    .kz tbody.grp:not(.open) tr.det { display: none; }
+    .kz tr.det > td { background: var(--panel3); font-size: 12px; }
+    .kz tr.det > td:first-child { padding-left: 26px; }
+    .kz tr.sub > td { padding-top: 10px; }
+    .kz .mcol { border-right: 2px solid var(--border3); background: var(--panel3); }
+    .kz .v2 { line-height: 1.6; }
+    .kz .pc { display: inline-block; min-width: 46px; text-align: right; font-size: 12.5px; font-weight: 700; }
+    .kz .pc.ad { color: #f90; } .kz .pc.org { color: var(--link); }
+    .kz th:first-child, .kz td:first-child { position: sticky; left: 0; z-index: 1; background: var(--panel); }
+    .kz th:first-child { background: var(--panel2); }
+    .kz tr.det > td:first-child { background: var(--panel3); }
+    .kz tr.note > td { position: static; white-space: normal; font-size: 11px; line-height: 1.45; }
+    .kz tr.note > td > * { max-width: 760px; }
+    @media (max-width: 900px) { .grid2 { grid-template-columns: 1fr; } header, nav.tabs, .container { padding-left: 16px; padding-right: 16px; } }
+    @media (max-width: 700px) {
+      .act { grid-template-columns: 1fr; } .act .ctl { justify-content: flex-start; }
+      header { padding: 12px 16px; gap: 8px; } header h1 { font-size: 18px; } header p { display: none; }
+      nav.tabs { flex-wrap: nowrap; overflow-x: auto; padding-top: 10px; -webkit-overflow-scrolling: touch; }
+      nav.tabs button { font-size: 13px; padding: 8px 12px; }
+      .container { padding: 0 0 30px; } .panel { border-radius: 0; padding: 14px 12px; }
+      .kpis { grid-template-columns: 1fr 1fr; } .kpi { padding: 10px 12px; border-bottom: 1px solid rgba(255,255,255,.08); } .kpi .v { font-size: 19px; }
+      h2 { font-size: 15px; margin-top: 22px; }
+      table { font-size: 12px; } td, th { padding: 7px 7px; }
+      .kz td:first-child { max-width: 132px; white-space: normal; }
+      .kz .v1 { font-size: 13px; }
+      .kz tr.det > td:first-child > div.muted { display: none; }
+      .kz tr.note > td { font-size: 10.5px; }
+      td.wrap { min-width: 170px; }
+      .chart { height: 130px; }
+      #logmodal { padding: 10px 6px; }
+    }
+  </style>
+</head>
+<body>
+<header>
+  <div class="header-left">
+    <h1>Amazon Artikel-Analyse</h1>
+    <p>Täglich: organisches Ranking, Conversion, Targets, Konkurrenz und Empfehlungen pro Artikel</p>
+  </div>
+  <div class="header-right">
+    <label>Stand <select id="day"></select></label>
+    <button class="thm" id="thm" title="Hell/Dunkel umschalten" onclick="toggleTheme()"></button>
+    <a class="back" href="/tools/">← Alle Tools</a>
+  </div>
+</header>
+<nav class="tabs" id="tabs"></nav>
+<div class="container"><div class="panel" id="panel"><div class="empty">Lade Daten …</div></div></div>
+
+<script>
+function toggleTheme() { const t = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'; document.documentElement.dataset.theme = t; try { localStorage.setItem('analyse_theme', t); } catch (e) {} setThm(); }
+function setThm() { const b = document.getElementById('thm'); if (b) b.textContent = document.documentElement.dataset.theme === 'dark' ? '☀' : '☾'; }
+const fmtD = d => d ? d.slice(8,10) + '.' + d.slice(5,7) + '.' : '';
+const fmtEur = v => v == null ? '–' : v.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €';
+const cvrOf = (o, k) => k ? o / k * 100 : null;
+const fmtPct = v => v == null ? '–' : v.toLocaleString('de-DE', { maximumFractionDigits: 1 }) + ' %';
+const fmtInt = v => v == null ? '–' : v.toLocaleString('de-DE');
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const dShort = iso => { const [y, m, d] = iso.split('-'); return d + '.' + m + '.'; };
+let DATA = null, current = null, LOG = {}, CH = [], LOGSETS = [];
+const TYPE_LABEL = { keyword_bid: 'Keyword-Gebot', target_bid: 'Target-Gebot', keyword_state: 'Keyword-Status', target_state: 'Target-Status', placement_tos: 'Top-of-Search-Aufschlag' };
+const fmtVal = (type, v) => v == null ? '–' : type.endsWith('_bid') ? fmtEur(+v) : type === 'placement_tos' ? '+' + v + ' %' : (v === 'paused' ? 'pausiert' : v === 'enabled' ? 'aktiv' : v);
+async function loadChanges() { try { const r = await (await fetch('api.php?action=changes&ts=' + Date.now())).json(); CH = r.changes || []; } catch (e) { CH = []; } }
+const RECENT_DAYS = 7;
+const isRecent = c => c.ts && (Date.now() - new Date(c.ts.replace(' ', 'T')).getTime()) < RECENT_DAYS * 864e5;
+const chOf = ids => CH.filter(c => ids.has(c.entity_id) || (c.type === 'campaign_name' && ids.has('c' + c.campaign_id)));
+const chVal = (c, v) => v == null || v === '' ? '–' : v === 'enabled' ? 'an' : v === 'paused' ? 'aus' : c.type.endsWith('_bid') && !isNaN(+v) ? fmtEur(+v) : c.type === 'placement_tos' ? '+' + v + ' %' : esc(String(v));
+const chStatus = c => c.status === 'executed' ? 'geändert' : c.status === 'undone' ? 'zurückgenommen' : 'nicht geändert (Wert bei Amazon abweichend)';
+function logBtn(title, entries) { if (!entries.length) return ''; LOGSETS.push({ title, entries }); return `<button class="loglink" onclick="openLog(${LOGSETS.length - 1})">Log (${entries.length})</button>`; }
+function lastChg(entries) {
+  const c = entries.find(x => x.status !== 'drift'); if (!c) return '';
+  return `<div class="muted" style="font-size:11px">zuletzt ${esc(c.at)}: ${chVal(c, c.previous)} → ${chVal(c, c.value)} · ${esc(c.source)}${c.status === 'undone' ? ' · zurückgenommen' : ''}</div>`;
+}
+function openLog(i) {
+  const s = LOGSETS[i]; let m = document.getElementById('logmodal');
+  if (!m) { m = document.createElement('div'); m.id = 'logmodal'; m.onclick = e => { if (e.target === m) m.style.display = 'none'; }; document.body.appendChild(m); }
+  m.innerHTML = `<div class="box"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px"><b>Änderungen: ${esc(s.title)}</b><button class="btn" onclick="document.getElementById('logmodal').style.display='none'">Schließen</button></div>
+    <table><tr><th>Wann</th><th>Wo geändert</th><th>Keyword / Target</th><th>Kampagne</th><th>Änderung</th><th>Status</th></tr>${s.entries.map(c => `<tr><td style="white-space:nowrap">${esc(c.at)}</td><td>${esc(c.source)}</td><td>${esc(c.label)}</td><td>${esc(c.campaign)}</td><td style="white-space:nowrap">${c.status === 'drift' ? '–' : chVal(c, c.previous) + ' → ' + chVal(c, c.value)}</td><td>${chStatus(c)}</td></tr>`).join('')}</table></div>`;
+  m.style.display = 'flex';
+}
+async function loadLog() { await loadChanges(); try { const r = await (await fetch('api.php?action=state&ts=' + Date.now())).json(); LOG = r.log || {}; } catch (e) { LOG = {}; } }
+function orgHtml(m) {
+  if (m.organic_purchases == null) return '';
+  const rk = m.organic_rank_avg != null ? ` · Ø Rang ${String(m.organic_rank_avg).replace('.', ',')}` : '';
+  const tip = `Organische Käufe ≈ eure Käufe (SQP) minus Werbekäufe auf diesen Suchbegriff (SP + SB, ${fmtInt(m.ad_purchases)}). Ø Rang = mittlere organische Position im selben Zeitraum (${m.organic_rank_days || 0} Tage mit Messung).${m.ad_exceeds ? ' Werbung meldet hier mehr Käufe als Amazon-SQP (Zuordnungsfenster 7/14 Tage, auch Käufe anderer Varianten) – organischer Anteil daher nicht bestimmbar, vermutlich klein.' : ''}`;
+  return `<div class="muted" style="font-size:11px" title="${esc(tip)}">${m.ad_exceeds ? 'organisch ≈ 0 ⓘ' : `davon organisch ≈ ${fmtInt(m.organic_purchases)} (${fmtPct(m.organic_share)})`}${rk}</div>`;
+}
+/* Pausierte Kampagnen in den Kampagnen-Untertabellen standardmäßig einklappen */
+let OFF_OPEN = new Set(); try { OFF_OPEN = new Set(JSON.parse(localStorage.getItem('analyse_off_open') || '[]')); } catch (e) {}
+function isOff(p, c) {
+  const m = (p.campaign_meta || {})[c.campaign_id];
+  const on0 = c.on != null ? c.on : m ? m.state === 'enabled' : null;
+  return on0 == null ? false : campState(p, c.campaign_id, on0, c.off_reason)[0] === false;
+}
+const offCount = (p, rows) => rows.filter(c => isOff(p, c)).length;
+const offSort = (p, rows) => rows.slice().sort((a, b) => isOff(p, a) - isOff(p, b));
+function offToggle(k, n, cols) {
+  if (!n) return '';
+  const open = OFF_OPEN.has(k);
+  return `<tr class="offtgl"><td colspan="${cols}"><button class="ren" onclick="toggleOff(${esc(JSON.stringify(k))}, this)">${open ? '▾ ' + n + ' pausierte ausblenden' : '▸ ' + n + ' pausierte anzeigen'}</button></td></tr>`;
+}
+function toggleOff(k, btn) {
+  const t = btn.closest('table'); const open = t.classList.toggle('showoff');
+  open ? OFF_OPEN.add(k) : OFF_OPEN.delete(k);
+  try { localStorage.setItem('analyse_off_open', JSON.stringify([...OFF_OPEN])); } catch (e) {}
+  const n = t.querySelectorAll(':scope > tbody > tr.isoff, :scope > tr.isoff').length;
+  btn.textContent = open ? '▾ ' + n + ' pausierte ausblenden' : '▸ ' + n + ' pausierte anzeigen';
+}
+function campHtml(p, cid, name) {
+  const m = (p.campaign_meta || {})[cid];
+  if (!m) return esc(name);
+  const l = LOG[m.action_id] || {};
+  const nm = (l.status === 'executed' || l.status === 'undone') && l.value ? l.value : name;
+  const pill = onoffBtn(p, cid, m.state === 'enabled', '').trim();
+  return `${pill} <span>${esc(nm)}</span> <button class="ren" title="Kampagnennamen ändern" onclick="renameCamp('${m.action_id}', this)">✎</button>${plBtn(cid)}${l.status === 'executed' && l.history ? ` <button class="ren" title="Alten Namen wiederherstellen" onclick="undoName('${m.action_id}')">↺</button>` : ''}`;
+}
+/* Kampagne an/aus: Zustand aus der Tagesdatei, überschrieben durch eine Umschaltung im Tool (Protokoll <aid>-st) */
+function campState(p, cid, on0, reason0) {
+  const m = (p.campaign_meta || {})[cid]; const l = m && LOG[m.action_id + '-st'];
+  if (l && l.status === 'executed') return l.value === 'enabled' ? [true, ''] : [false, 'Kampagne pausiert (im Tool, ' + l.updated_at + ')'];
+  return [on0, reason0];
+}
+function onoffBtn(p, cid, on0, reason0, kid, tid) {
+  if (on0 == null) return '';
+  const [on, why] = campState(p, cid, on0, reason0); const m = (p.campaign_meta || {})[cid];
+  const cls = on ? 'on' : 'off', txt = on ? 'an' : 'aus';
+  if (!m || /archiviert/.test(why || '')) return `<span class="onoff ${cls}" title="${esc(why || '')}">${txt}</span> `;
+  return `<button class="onoff ${cls} tgl" title="${on ? 'Klicken: Kampagne pausieren' : 'Klicken: einschalten' + (why ? ' (' + esc(why) + ')' : '')}" onclick="toggleCamp('${m.action_id}','${on ? 'paused' : 'enabled'}','${kid || ''}','${tid || ''}',this)">${txt}</button> `;
+}
+async function toggleCamp(aid, v, kid, tid, btn) {
+  const pa = DATA.products.find(x => x.key === current); const ac = (pa.actions || []).find(a => a.id === aid); const nm = ac ? ac.campaign_name : '';
+  if (!confirm(v === 'paused' ? `Kampagne „${nm}“ jetzt bei Amazon pausieren?` : `Kampagne „${nm}“ jetzt bei Amazon einschalten?` + (kid || tid ? '\n(Pausierte Anzeigengruppe und ' + (kid ? 'Keyword' : 'Target') + ' dieser Zeile werden mit eingeschaltet.)' : ''))) return;
+  btn.disabled = true; btn.textContent = '…';
+  try {
+    const r = await (await fetch('api.php', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'toggle', id: aid, value: v, keyword_id: kid, target_id: tid }) })).json();
+    if (!r.ok) alert(r.error || 'Fehler');
+  } catch (e) { alert('Server nicht erreichbar'); }
+  await loadLog(); show(current);
+}
+async function renameCamp(aid, btn) {
+  const cur = btn.previousElementSibling.textContent;
+  const v = prompt('Neuer Kampagnenname (wird sofort bei Amazon geändert):', cur);
+  if (v == null || v.trim() === '' || v.trim() === cur) return;
+  try {
+    const r = await (await fetch('api.php', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'execute', id: aid, value: v.trim() }) })).json();
+    if (!r.ok) alert(r.error || 'Fehler');
+  } catch (e) { alert('Server nicht erreichbar'); }
+  await loadLog(); show(current);
+}
+async function undoName(aid) {
+  if (!confirm('Alten Kampagnennamen bei Amazon wiederherstellen?')) return;
+  try {
+    const r = await (await fetch('api.php', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'undo', id: aid }) })).json();
+    if (!r.ok) alert(r.error || 'Fehler');
+  } catch (e) { alert('Server nicht erreichbar'); }
+  await loadLog(); show(current);
+}
+function bidCell(aid, bid0) {
+  if (!aid) return `<td class="num">${fmtEur(bid0)}</td><td></td>`;
+  const l = LOG[aid] || {}, st = l.status;
+  const pa = DATA && DATA.products.find(x => x.key === current); const ac = pa && (pa.actions || []).find(a => a.id === aid);
+  const ents = ac && ac.entity_id ? chOf(new Set([String(ac.entity_id)])) : [];
+  const recent = ents.some(c => c.status === 'executed' && isRecent(c));
+  const bid = (st === 'executed' || st === 'undone') && l.value != null ? +l.value : bid0;
+  return `<td class="num"><input data-val type="number" step="0.01" min="0.10" max="3" value="${(+bid).toFixed(2)}" style="width:70px"></td>
+    <td style="white-space:nowrap"><button class="btn ok" onclick="act('execute','${aid}')">Speichern</button>${st === 'executed' ? ` <button class="btn" onclick="act('undo','${aid}')">Rückgängig</button>` : ''}${recent ? '<span class="chg">geändert</span>' : ''}${logBtn(ac ? ac.label + ' · ' + (ac.campaign_name || '') : '', ents)}${ents.length ? lastChg(ents) : l.updated_at ? `<div class="muted" style="font-size:11px">${esc(l.updated_at)} · ${esc(l.message || '')}</div>` : ''}</td>`;
+}
+async function act(op, id) {
+  const card = document.querySelector(`[data-act="${id}"]`); card.querySelectorAll('button').forEach(b => b.disabled = true);
+  const inp = card.querySelector('[data-val]'); const body = { action: op, id };
+  if (op === 'execute' && inp) body.value = inp.value;
+  if (op === 'execute' && card.querySelector('[data-bid]')) { body.bid = card.querySelector('[data-bid]').value; body.budget = card.querySelector('[data-budget]').value; }
+  if (op === 'execute' && !confirm('Diese Änderung jetzt bei Amazon ausführen?')) { card.querySelectorAll('button').forEach(b => b.disabled = false); return; }
+  if (op === 'undo' && !confirm('Diese Änderung bei Amazon zurücknehmen?')) { card.querySelectorAll('button').forEach(b => b.disabled = false); return; }
+  try {
+    const r = await (await fetch('api.php', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).json();
+    if (!r.ok) alert(r.error || 'Fehler');
+  } catch (e) { alert('Server nicht erreichbar'); }
+  await loadLog(); show(current);
+}
+function actionsHtml(p) {
+  const acts = (p.actions || []).filter(a => !a.inline);
+  if (!acts.length) return '<div class="muted">Keine Aktionen vorgeschlagen.</div>';
+  return acts.map(a => {
+    const l = LOG[a.id] || {}; const st = l.status;
+    if (a.type === 'create_exact') {
+      const done = st === 'executed' || st === 'rejected' || st === 'undone';
+      const s = a.stats || {}; const v = l.value || a.new_value || {};
+      const stTxt = { executed: 'angelegt', rejected: 'abgelehnt', undone: 'zurückgenommen', partial: 'teilweise angelegt', error: 'Fehler' }[st];
+      const buttons = st === 'executed' ? `<button class="btn" onclick="act('undo','${a.id}')">Rückgängig</button>`
+        : done ? '' : `<label style="font-size:12px">Gebot <input data-bid type="number" step="0.05" value="${v.bid}"></label><label style="font-size:12px">Budget/Tag <input data-budget type="number" step="1" value="${v.budget}"></label><button class="btn ok" onclick="act('execute','${a.id}')">Exact anlegen</button><button class="btn" onclick="act('reject','${a.id}')">Ablehnen</button>`;
+      return `<div class="act ${done ? 'done' : ''}" data-act="${a.id}">
+        <div><div class="t">Neue Exact-Kampagne: „${esc(a.keyword_text)}“ ${stTxt ? `<span class="st ${st === 'executed' ? 'executed' : st}">${stTxt}</span>` : ''}</div>
+        <div class="d">${esc(a.reason)}</div>
+        <div class="meta">Quelle: ${esc(a.source_campaign_name || '–')} · ${fmtInt(s.orders)} Bestellungen · ACOS ${fmtPct(s.acos)} · ${fmtInt(s.clicks)} Klicks · Ø CPC ${fmtEur(s.cpc)} · neue Kampagne: ${esc(a.campaign_name)} · danach negativ exakt in der Quelle${l.updated_at ? ' · ' + esc(l.updated_at) + ' · ' + esc(l.message || '') : ''}</div></div>
+        <div class="ctl">${buttons}</div></div>`;
+    }
+    const done = st === 'executed' || st === 'rejected' || st === 'undone';
+    let input = '';
+    if (!done) input = a.type.endsWith('_state')
+      ? `<select data-val><option value="paused" ${a.new_value === 'paused' ? 'selected' : ''}>pausieren</option><option value="enabled" ${a.new_value === 'enabled' ? 'selected' : ''}>aktivieren</option></select>`
+      : `<input data-val type="number" step="${a.type === 'placement_tos' ? 5 : 0.01}" value="${a.new_value}">`;
+    const stTxt = { executed: 'ausgeführt', rejected: 'abgelehnt', undone: 'zurückgenommen', drift: 'Wert geändert', error: 'Fehler' }[st];
+    const buttons = st === 'executed' ? `<button class="btn" onclick="act('undo','${a.id}')">Rückgängig</button>`
+      : done ? '' : `${input}<button class="btn ok" onclick="act('execute','${a.id}')">Bestätigen</button><button class="btn" onclick="act('reject','${a.id}')">Ablehnen</button>`;
+    return `<div class="act ${done ? 'done' : ''}" data-act="${a.id}">
+      <div><div class="t">${esc(TYPE_LABEL[a.type] || a.type)}: ${esc(a.label)} · ${fmtVal(a.type, a.old_value)} → ${fmtVal(a.type, l.value ?? a.new_value)} ${stTxt ? `<span class="st ${st}">${stTxt}</span>` : ''}</div>
+      <div class="d">${esc(a.reason)}</div>
+      <div class="meta">${esc(a.campaign_name || '')}${l.updated_at ? ' · ' + esc(l.updated_at) + ' · ' + esc(l.message || '') : ''}</div></div>
+      <div class="ctl">${buttons}</div></div>`;
+  }).join('');
+}
+
+function acosClass(a, be) { if (a == null) return ''; const b = be || 36; return a <= b - 6 ? 'green' : a <= b ? 'yellow' : 'red'; }
+
+async function loadIndex() {
+  let days = [];
+  try { days = await (await fetch('data/index.json?ts=' + Date.now())).json(); } catch (e) {}
+  const sel = document.getElementById('day');
+  sel.innerHTML = '<option value="latest">Aktuell</option>' + days.slice().reverse().map(d => `<option value="${d}">${dShort(d)}${d.slice(0, 4)}</option>`).join('');
+  sel.onchange = () => loadDay(sel.value);
+  loadDay('latest');
+}
+
+async function loadDay(day) {
+  DAY = day;
+  const f = day === 'latest' ? 'data/latest.json' : `data/${day}.json`;
+  await loadLog();
+  if (!HIST) { try { HIST = await (await fetch('data/history.json?ts=' + Date.now())).json(); } catch (e) { HIST = { products: {} }; } }
+  try { TODAY = await (await fetch('data/today.json?ts=' + Date.now())).json(); } catch (e) { TODAY = null; }
+  try { LIVE = await (await fetch('profit_live.php?action=status&ts=' + Date.now())).json(); } catch (e) { LIVE = null; }
+  liveLoop();
+  try { DATA = await (await fetch(f + '?ts=' + Date.now())).json(); }
+  catch (e) { document.getElementById('panel').innerHTML = '<div class="empty">Noch keine Daten vorhanden.</div>'; return; }
+  const tabs = document.getElementById('tabs');
+  tabs.innerHTML = DATA.products.map(p => `<button data-k="${p.key}">${esc(p.name)}</button>`).join('') + `<button data-k="nightrule">🌙 Nachtregel</button><button data-k="rules">📘 Geschäftsregeln</button>`;
+  tabs.querySelectorAll('button').forEach(b => b.onclick = () => show(b.dataset.k));
+  let saved = null; try { saved = localStorage.getItem('analyse_tab'); } catch (e) {}
+  show(saved === 'nightrule' || saved === 'rules' || DATA.products.some(p => p.key === saved) ? saved : (current && DATA.products.some(p => p.key === current) ? current : DATA.products[0].key));
+}
+
+// ---------- Nachtregel (Ersatz für Scale-Insights-Dayparting; ausgeführt von cron/nightrule.php alle 15 Min) ----------
+let NR = null;
+const NR_DAYS = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
+const hh = h => String(h).padStart(2, '0') + ':00';
+async function renderNR(msg) {
+  const panel = document.getElementById('panel');
+  if (!NR || msg) { try { NR = await (await fetch('api.php?action=nightrule&ts=' + Date.now())).json(); } catch (e) { NR = { ok: false, error: 'nicht erreichbar' }; } }
+  if (!NR.ok) { panel.innerHTML = `<div class="empty">Nachtregel: ${esc(NR.error || 'Fehler')}</div>`; return; }
+  const hOpts = sel => Array.from({ length: 24 }, (_, i) => `<option value="${i}" ${i === sel ? 'selected' : ''}>${hh(i)}</option>`).join('');
+  let h = `<h2>Nachtregel <span class="hint">senkt abends die Gebote bzw. pausiert Anzeigengruppen und setzt morgens zurück · läuft alle 15 Min auf dem Server · eine Nacht zählt zum Wochentag, an dem sie beginnt · nachts von Hand geänderte Gebote werden morgens nicht überschrieben</span></h2>`;
+  h += `<div class="reco" style="border-left-color:${NR.live ? '#2a9d55' : '#f90'}"><label style="display:flex;gap:10px;align-items:center;cursor:pointer"><input type="checkbox" id="nr_live" ${NR.live ? 'checked' : ''}> <b>${NR.live ? 'Scharf: ändert Gebote bei Amazon' : 'Probemodus: protokolliert nur, ändert nichts'}</b></label>
+    <div class="muted" style="margin-top:6px;font-size:12px">Erst scharf schalten, wenn die Nachtregeln in Scale Insights entfernt sind – sonst werden die Gebote doppelt gesenkt. Am besten tagsüber umstellen.</div></div>`;
+  h += `<div class="tw"><table><tr><th>Regel</th><th>Aktiv</th><th>Art</th><th class="num">Senkung</th><th>von</th><th>bis</th><th>Wochentage (Beginn der Nacht)</th><th>Status</th></tr>`;
+  for (const [k, r] of Object.entries(NR.rules)) {
+    const st = r.phase === 'night' ? `🌙 Nacht seit ${esc((r.since || '').slice(11, 16))}${r.items != null ? ' · ' + r.items + (r.mode === 'pause' ? ' Gruppen' : ' Gebote') : ''}` : '☀️ Tag';
+    h += `<tr data-k="${k}"><td><b>${esc(r.name)}</b><div class="muted" style="font-size:11px">${r.ad_groups} Anzeigengruppen</div></td>
+      <td><input type="checkbox" class="nr_en" ${r.enabled ? 'checked' : ''}></td>
+      <td><select class="nr_mode" onchange="this.closest('tr').querySelector('.nr_pct').disabled = this.value !== 'bid'"><option value="bid" ${r.mode === 'bid' ? 'selected' : ''}>Gebote senken</option><option value="pause" ${r.mode === 'pause' ? 'selected' : ''}>Anzeigengruppen pausieren</option></select></td>
+      <td class="num"><input class="nr_pct" type="number" min="5" max="90" step="5" style="width:60px" value="${r.pct != null ? Math.abs(r.pct) : 30}" ${r.mode !== 'bid' ? 'disabled' : ''}> %</td>
+      <td><select class="nr_from">${hOpts(r.from_hour)}</select></td><td><select class="nr_to">${hOpts(r.to_hour)}</select></td>
+      <td style="white-space:nowrap">${NR_DAYS.map((d, i) => `<label style="margin-right:6px;cursor:pointer"><input type="checkbox" class="nr_d" value="${i + 1}" ${r.days.includes(i + 1) ? 'checked' : ''}>${d}</label>`).join('')}</td>
+      <td>${st}</td></tr>`;
+  }
+  h += `</table></div><div style="margin:12px 0;display:flex;gap:10px;align-items:center"><button class="btn ok" id="nr_save" onclick="saveNR()">Speichern</button><span class="muted" id="nr_msg">${msg ? esc(msg) : (NR.updated ? 'zuletzt geändert ' + esc(NR.updated.slice(0, 16).replace('T', ' ')) : 'Vorgaben aus Scale Insights übernommen')}</span></div>
+    <div class="muted" style="font-size:12px;margin-bottom:14px">Änderungen gelten ab dem nächsten Lauf. Läuft gerade eine Nacht, bleibt sie bis morgens wie begonnen; wer eine Regel nachts abschaltet, bekommt die Tagesgebote beim nächsten Lauf zurück.</div>`;
+  const lg = NR.log || [];
+  h += `<h2>Protokoll <span class="hint">letzte ${lg.length} Einträge</span></h2><div class="tw"><table><tr><th>Zeit</th><th>Regel</th><th>Aktion</th><th>Modus</th><th class="num">Anzahl</th><th>Hinweis</th></tr>`;
+  h += lg.length ? lg.map(e => `<tr><td>${esc((e.ts || '').slice(0, 16).replace('T', ' '))}</td><td>${esc((NR.rules[e.rule] || {}).name || e.rule)}</td><td>${esc(e.action)}</td><td>${e.live ? 'scharf' : 'Probe'}</td>
+    <td class="num">${e.count ?? e.restored ?? ''}</td><td style="white-space:normal">${esc(e.error || [e.skipped_manual ? e.skipped_manual + ' von Hand geändert/übersprungen' : '', e.missing ? e.missing + ' nicht mehr vorhanden' : '', (e.errors || []).length ? (e.errors || []).length + ' Fehler: ' + e.errors[0] : ''].filter(Boolean).join(' · '))}</td></tr>`).join('')
+    : `<tr><td colspan="6" class="muted">Noch keine Einträge – der erste erscheint, wenn eine Nacht beginnt oder endet.</td></tr>`;
+  panel.innerHTML = h + `</table></div>`;
+}
+async function saveNR() {
+  const rules = {};
+  document.querySelectorAll('#panel tr[data-k]').forEach(tr => {
+    rules[tr.dataset.k] = { enabled: tr.querySelector('.nr_en').checked, mode: tr.querySelector('.nr_mode').value, pct: -Math.abs(+tr.querySelector('.nr_pct').value || 0),
+      from_hour: +tr.querySelector('.nr_from').value, to_hour: +tr.querySelector('.nr_to').value, days: [...tr.querySelectorAll('.nr_d:checked')].map(x => +x.value) };
+  });
+  const live = document.getElementById('nr_live').checked;
+  if (live && !NR.live && !confirm('Nachtregel scharf schalten? Sie ändert dann nachts Gebote bei Amazon.\n\nBitte vorher die Nachtregeln in Scale Insights entfernen, sonst wird doppelt gesenkt.')) return;
+  const b = document.getElementById('nr_save'); b.disabled = true;
+  try {
+    const r = await (await fetch('api.php', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'nightrule_save', live, rules }) })).json();
+    if (!r.ok) { document.getElementById('nr_msg').textContent = '⚠️ ' + (r.error || 'Fehler'); b.disabled = false; return; }
+    NR = r; renderNR('✓ gespeichert');
+  } catch (e) { document.getElementById('nr_msg').textContent = '⚠️ nicht gespeichert'; b.disabled = false; }
+}
+
+// ---------- Platzierung & Gebotsstrategie direkt an der Kampagne (live aus der Ads API) ----------
+let PLMAP = null, PLLOAD = null;
+const PL_ST = { LEGACY_FOR_SALES: 'Dynamisch – nur senken', AUTO_FOR_SALES: 'Dynamisch – erhöhen und senken', MANUAL: 'Feste Gebote' };
+const PL_SH = { LEGACY_FOR_SALES: '↓', AUTO_FOR_SALES: '↕', MANUAL: 'fest' };
+function loadPL() {
+  if (!PLLOAD) PLLOAD = fetch('api.php?action=placements&ts=' + Date.now()).then(r => r.json()).then(r => {
+    if (r.ok) { PLMAP = {}; r.campaigns.forEach(c => PLMAP[c.campaign_id] = c); if (current !== 'nightrule' && current !== 'rules' && DATA) show(current); }
+  }).catch(() => {});
+  return PLLOAD;
+}
+function plBtn(cid) {
+  const c = PLMAP && PLMAP[cid]; if (!c) return '';
+  const tip = `${PL_ST[c.strategy] || c.strategy} · Oben in den Suchergebnissen +${c.top} % · Produktseiten +${c.product} % · Rest der Suche +${c.rest} % – klicken zum Ändern`;
+  return ` <button class="ren" style="white-space:nowrap" title="${esc(tip)}" onclick="editPL('${cid}', this)">🎯 ${PL_SH[c.strategy] || ''} oben +${c.top} %</button>`;
+}
+function editPL(cid, btn) {
+  document.getElementById('pl_pop')?.remove();
+  const c = PLMAP[cid]; const r = btn.getBoundingClientRect();
+  const d = document.createElement('div'); d.id = 'pl_pop';
+  d.style.cssText = `position:absolute;z-index:50;left:${Math.max(8, Math.min(r.left + scrollX, scrollX + innerWidth - 330))}px;top:${r.bottom + scrollY + 4}px;width:310px;background:var(--panel,#fff);border:1px solid #999;border-radius:8px;padding:10px;box-shadow:0 4px 18px rgba(0,0,0,.25);font-size:13px`;
+  const inp = (k, l) => `<label style="display:flex;justify-content:space-between;align-items:center;margin:4px 0">${l}<span><input id="pl_${k}" type="number" min="0" max="900" step="5" style="width:64px" value="${c[k]}"> %</span></label>`;
+  d.innerHTML = `<div style="font-weight:600;margin-bottom:6px;white-space:normal">${esc(c.name)}</div>
+    <label style="display:block;margin-bottom:6px">Gebotsstrategie<br><select id="pl_st" style="width:100%">${Object.entries(PL_ST).map(([k, v]) => `<option value="${k}" ${c.strategy === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
+    ${inp('top', 'Oben in den Suchergebnissen')}${inp('product', 'Produktseiten')}${inp('rest', 'Rest der Suche')}
+    <div class="muted" style="font-size:11px;margin:6px 0">„Erhöhen und senken“: Amazon darf oben bis +100 % erhöhen, sonst bis +50 %. Der Aufschlag kommt obendrauf (1,00 € · +50 % · ↕ → bis 3,00 € oben).</div>
+    <div style="display:flex;gap:8px;align-items:center"><button class="btn ok" id="pl_save">Speichern</button><button class="btn" onclick="document.getElementById('pl_pop').remove()">Abbrechen</button><span class="muted" id="pl_msg" style="font-size:11px"></span></div>`;
+  document.body.appendChild(d);
+  d.querySelector('#pl_save').onclick = async () => {
+    const body = { action: 'placement_save', campaign_id: cid, strategy: d.querySelector('#pl_st').value, top: +d.querySelector('#pl_top').value, product: +d.querySelector('#pl_product').value, rest: +d.querySelector('#pl_rest').value };
+    if ([body.top, body.product, body.rest].some(v => v > 200) && !confirm('Ein Aufschlag über 200 % kann die Klickkosten stark erhöhen. Trotzdem speichern?')) return;
+    const m = d.querySelector('#pl_msg'); d.querySelector('#pl_save').disabled = true; m.textContent = 'speichert …';
+    try {
+      const r = await (await fetch('api.php', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).json();
+      if (!r.ok) { m.textContent = '⚠️ ' + (r.error || 'Fehler'); d.querySelector('#pl_save').disabled = false; return; }
+      PLMAP[cid] = r.campaign; d.remove(); show(current);
+    } catch (e) { m.textContent = '⚠️ nicht gespeichert'; d.querySelector('#pl_save').disabled = false; }
+  };
+}
+document.addEventListener('mousedown', e => { const p = document.getElementById('pl_pop'); if (p && !p.contains(e.target) && !e.target.closest('button[onclick^="editPL"]')) p.remove(); });
+
+// ---------- Geschäftsregeln (data/business_rules.json; von der täglichen Analyse genutzt) ----------
+let BR = null;
+let BR_OPEN = new Set(); try { BR_OPEN = new Set(JSON.parse(localStorage.getItem('analyse_br_open') || '[]')); } catch (e) {}
+function brToggle(el) { el.open ? BR_OPEN.add(el.dataset.br) : BR_OPEN.delete(el.dataset.br); try { localStorage.setItem('analyse_br_open', JSON.stringify([...BR_OPEN])); } catch (e) {} }
+async function renderBR() {
+  const panel = document.getElementById('panel');
+  if (!BR) { try { BR = await (await fetch('data/business_rules.json?ts=' + Date.now())).json(); } catch (e) { panel.innerHTML = '<div class="empty">Geschäftsregeln nicht gefunden.</div>'; return; } }
+  const pname = k => ((DATA && DATA.products.find(p => p.key === k)) || {}).name || k;
+  let h = `<h2>Geschäftsregeln <span class="hint">Stand ${fmtD(BR.updated)} · Grundlage für Empfehlungen und Aktionen der täglichen Analyse</span></h2><div class="muted" style="font-size:13px;margin-bottom:10px">${esc(BR.intro || '')}</div>`;
+  if ((BR.current || []).length) h += `<div class="reco" style="border-left-color:#f90"><b>Greift gerade</b>${BR.current.map(c => `<div style="margin-top:4px">${esc(c.rule)} · <b>${esc(pname(c.product))}</b>: ${esc(c.text)}</div>`).join('')}</div>`;
+  for (const r of BR.rules) {
+    h += `<details class="sec" data-br="${esc(r.id)}" ${BR_OPEN.has(r.id) ? 'open' : ''} ontoggle="brToggle(this)"><summary><h2><span class="brt">▸</span>${esc(r.id)} · ${esc(r.title)} <span class="hint">${esc(r.status || '')}${r.since ? ' seit ' + fmtD(r.since) : ''}</span></h2></summary>
+      <div class="reco"><b>Wann:</b> ${esc(r.trigger)}<div style="margin-top:6px"><b>Warum:</b> ${esc(r.principle)}</div></div>
+      <div class="tw"><table><tr><th style="width:24%">Phase</th><th>Was tun</th></tr>${r.steps.map(s => `<tr><td><b>${esc(s.phase)}</b></td><td style="white-space:normal"><ul style="margin:0;padding-left:18px">${s.do.map(x => `<li>${esc(x)}</li>`).join('')}</ul></td></tr>`).join('')}</table></div>`;
+    if (r.evidence) {
+      const e = r.evidence;
+      h += `<h2 style="font-size:14px">${esc(e.title)}</h2><div class="tw"><table><tr>${e.columns.map((c, i) => `<th class="${i ? 'num' : ''}">${esc(c)}</th>`).join('')}</tr>${e.rows.map(row => `<tr>${row.map((c, i) => `<td class="${i ? 'num' : ''}">${esc(c)}</td>`).join('')}</tr>`).join('')}</table></div>
+        <ul style="font-size:13px;line-height:1.5">${e.findings.map(f => `<li>${esc(f)}</li>`).join('')}</ul>`;
+    }
+    h += `</details>`;
+  }
+  panel.innerHTML = h;
+}
+
+function show(key) {
+  current = key; try { localStorage.setItem('analyse_tab', key); } catch (e) {}
+  document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('active', b.dataset.k === key));
+  if (key === 'nightrule') { renderNR(); return; }
+  if (key === 'rules') { renderBR(); return; }
+  loadPL();
+  const p = DATA.products.find(x => x.key === key);
+  LOGSETS = [];
+  document.getElementById('panel').innerHTML = render(p);
+}
+
+function chart(daily) {
+  const W = 700, H = 170, pad = 26, n = daily.length; if (!n) return '';
+  const maxS = Math.max(1, ...daily.map(d => d.sessions || 0)), maxU = Math.max(1, ...daily.map(d => d.units || 0));
+  const mx = Math.max(maxS, maxU), bw = (W - pad * 2) / n;
+  let bars = '', line = '', labels = '';
+  daily.forEach((d, i) => {
+    const x = pad + i * bw;
+    const hs = (d.sessions || 0) / mx * (H - 40), hu = (d.units || 0) / mx * (H - 40);
+    bars += `<rect x="${x + 2}" y="${H - 20 - hs}" width="${bw / 2 - 2}" height="${hs}" style="fill:var(--c-sess)"><title>Sitzungen ${d.sessions ?? '–'}</title></rect>`;
+    bars += `<rect x="${x + bw / 2}" y="${H - 20 - hu}" width="${bw / 2 - 2}" height="${hu}" style="fill:#f90"><title>Einheiten ${d.units ?? '–'}</title></rect>`;
+    if (d.cvr != null) line += `${x + bw / 2},${H - 20 - d.cvr / 100 * (H - 40)} `;
+    labels += `<text x="${x + bw / 2}" y="${H - 6}" font-size="10" text-anchor="middle" style="fill:var(--muted)">${dShort(d.date).slice(0, 5)}</text>`;
+  });
+  return `<svg class="chart" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">${bars}<polyline points="${line}" fill="none" style="stroke:var(--c-line)" stroke-width="2"/>${labels}</svg>
+  <div class="legend"><span><i style="background:var(--c-sess)"></i>Sitzungen</span><span><i style="background:#f90"></i>Einheiten</span><span><i style="background:var(--c-line)"></i>Conversion (0–100 %)</span></div>`;
+}
+
+let TPERIOD = (() => { try { return localStorage.getItem('analyse_tperiod') || '14'; } catch (e) { return '14'; } })();
+function pRange(p, v) {
+  const r = (p.period_dates || {})[v]; if (!r) return '';
+  return r[0] === r[1] ? fmtD(r[0]) : fmtD(r[0]) + '–' + fmtD(r[1]);
+}
+const pBtn = (p, v, l, active, dis) => `<button class="btn ${active ? 'ok' : ''}" ${dis ? 'disabled' : ''} onclick="setTPeriod('${v}')" style="line-height:1.15">${l}${pRange(p, v) ? `<span style="display:block;font-size:10px;font-weight:400;opacity:.75">${pRange(p, v)}</span>` : ''}</button>`;
+const tosCls = v => v == null ? '' : v >= 30 ? 'green' : v >= 10 ? 'yellow' : 'red';
+const tosCell = c => `<td class="num ${tosCls(c.tos_7d)}">${fmtPct(c.tos_7d)}${c.tos_last ? `<div class="muted" style="font-size:11px;font-weight:400">${dShort(c.tos_last[0])}: ${fmtPct(c.tos_last[1])}</div>` : ''}</td>`;
+const PERIODS = [['14', '14 Tage'], ['7', '7 Tage'], ['1', 'Gestern ⚠'], ['2', 'Vorgestern'], ['3', 'Vor 3 Tagen']];
+const YDISC = '<div class="disc">⚠ Gestern ist ungenau: Amazon ordnet Werbekäufe bis zu 7 Tage nach dem Klick zu und meldet mit 1–2 Tagen Verzug. Am Folgetag fehlen erfahrungsgemäß 35–55 % der Werbebestellungen, der ACOS wirkt dadurch bis zu doppelt so hoch. Für Entscheidungen Vorgestern oder vor 3 Tagen nehmen.</div>';
+function setTPeriod(v) { TPERIOD = v; try { localStorage.setItem('analyse_tperiod', v); } catch (e) {} show(current); }
+function agg(daily, n, skip = 0) {
+  const rows = daily.slice(0, daily.length - skip).slice(-n), s = key => rows.reduce((t, d) => t + (+d[key] || 0), 0);
+  const has = key => rows.some(d => d[key] != null);
+  const ws = rows.filter(d => d.sessions != null);
+  const sess = ws.reduce((t, d) => t + d.sessions, 0), uS = ws.reduce((t, d) => t + (d.units || 0), 0);
+  const AK = k => rows.some(d => d[k + '_all'] != null) ? k + '_all' : k;  // alle Varianten, ältere Tagesdateien nur Haupt-ASIN
+  const kC = AK('ad_clicks'), kU = AK('ad_units');
+  const cS = ws.reduce((t, d) => t + (d[kC] || 0), 0), auS = ws.reduce((t, d) => t + (d[kU] || 0), 0);
+  const r = { from: rows[0]?.date, to: rows[rows.length - 1]?.date, units: s('units'), sales: s('sales') };
+  r.ad_sales = has('ad_sales_all') ? s('ad_sales_all') : s('ppc_sales');
+  r.ad_cost = has('ad_cost_all') ? s('ad_cost_all') : s('ppc_cost');
+  r.ad_clicks = has(kC) ? s(kC) : null;
+  r.ad_units = has(kU) ? s(kU) : null;
+  r.org_units = r.ad_units == null ? null : Math.max(r.units - r.ad_units, 0);
+  r.org_sales = r.sales - r.ad_sales;
+  r.ad_share = r.sales ? r.ad_sales / r.sales * 100 : null;
+  r.acos = r.ad_sales ? r.ad_cost / r.ad_sales * 100 : null;
+  r.tacos = r.sales ? r.ad_cost / r.sales * 100 : null;
+  r.sessions = ws.length ? sess : null;
+  r.cvr = sess ? uS / sess * 100 : null;
+  r.ad_cvr = r.ad_clicks ? r.ad_units / r.ad_clicks * 100 : null;
+  r.org_sessions = ws.length && r.ad_clicks != null ? Math.max(sess - cS, 0) : null;
+  // Amazon zählt Sitzungen je Besucher und Tag, Werbeklicks einzeln: bleibt nach Abzug zu wenig übrig, ist organisch nicht messbar
+  r.org_cvr = r.org_sessions >= 10 && r.org_sessions >= 0.15 * sess ? Math.max(uS - auS, 0) / r.org_sessions * 100 : null;
+  return r;
+}
+
+const two = (a, b) => `<div class="v1">${a}</div>${b ? `<div class="v2">${b}</div>` : ''}`;
+const det = tr => tr.replace('<tr>', '<tr class="det">');
+let OPEN = new Set(); try { OPEN = new Set(JSON.parse(localStorage.getItem('analyse_open') || '[]')); } catch (e) {}
+function grp(g, canOpen, head, rest = '') {
+  if (canOpen) head = head.replace('<tr><td>', `<tr class="sum" onclick="tg('${g}', this)"><td><span class="tgl">▸</span>`);
+  return `<tbody class="grp ${OPEN.has(g) ? 'open' : ''}">${head}${rest}</tbody>`;
+}
+function tg(g, el) {
+  const tb = el.closest('tbody'); tb.classList.toggle('open');
+  tb.classList.contains('open') ? OPEN.add(g) : OPEN.delete(g);
+  try { localStorage.setItem('analyse_open', JSON.stringify([...OPEN])); } catch (e) {}
+}
+// Ziele für die Kacheln (7 Tage bis vorgestern)
+const GOAL = { acos: 30, profit7: 250, ad_share: 60, sales: 2500 };  // Gewinn und Umsatz je Kalenderwoche Mo–So
+const goalOk = (v, g, max) => v == null ? null : max ? v <= g : v > g;
+const goalCls = (v, g, max) => { const o = goalOk(v, g, max); return o == null ? '' : o ? 'green' : 'red'; };
+const goalTxt = (t, v, g, max) => { const o = goalOk(v, g, max); return `<span class="goal ${o == null ? '' : o ? 'ok' : 'no'}">${o == null ? '' : o ? '✓ ' : '✗ '}${t}</span>`; };
+function secOpen(id, title, badge, hint) {
+  return `<details class="sec" ${OPEN.has('sec_' + id) ? 'open' : ''} ontoggle="secTg('${id}', this)"><summary><h2><span class="tgl2">▸</span>${title} <span class="cnt">${badge}</span><span class="hint">${hint}</span></h2></summary><div class="secb">`;
+}
+function secTg(id, el) { el.open ? OPEN.add('sec_' + id) : OPEN.delete('sec_' + id); try { localStorage.setItem('analyse_open', JSON.stringify([...OPEN])); } catch (e) {} }
+function mAgg(m) {
+  const r = { from: m.from, to: m.to, label: m.label, units: m.units, sales: m.sales, ad_sales: m.ad_sales, ad_cost: m.ad_cost, ad_clicks: m.ad_clicks, ad_units: m.ad_units };
+  r.org_units = Math.max(r.units - r.ad_units, 0); r.org_sales = r.sales - r.ad_sales;
+  r.ad_share = r.sales ? r.ad_sales / r.sales * 100 : null;
+  r.acos = r.ad_sales ? r.ad_cost / r.ad_sales * 100 : null; r.tacos = r.sales ? r.ad_cost / r.sales * 100 : null;
+  r.sessions = m.sessions; r.cvr = m.sessions ? m.sess_units / m.sessions * 100 : null;
+  r.ad_cvr = r.ad_clicks ? r.ad_units / r.ad_clicks * 100 : null;
+  return r;
+}
+function rankCell(v, prev) {
+  if (v == null) return '<td class="num muted">–</td>';
+  let cls = ''; if (prev != null) cls = v < prev ? 'green' : v > prev ? 'red' : '';
+  return `<td class="num ${cls}">${v}</td>`;
+}
+
+// ---- Kalenderwochen (Mo–So), Vorwochen-Vergleich, Prognose und Zeitstrahl der Kacheln (data/history.json, kpi_history.py) ----
+let HIST = null, TODAY = null, LIVE = null, LIVE_T = null, DAY = 'latest';
+const KPI = {
+  bsr: { l: 'BSR', f: fmtInt, better: 'down', rel: true },
+  top5: { l: 'Top-10-Keywords in den Top 5', f: v => fmtInt(v), better: 'up', cnt: true },
+  profit: { l: 'Gewinn je Woche (operativ)', f: fmtEur, better: 'up', abs: true, sum: true, goal: () => GOAL.profit7 },
+  sales: { l: 'Umsatz je Woche (alle Varianten)', f: fmtEur, better: 'up', rel: true, sum: true, goal: () => GOAL.sales },
+  units: { l: 'Einheiten je Woche (alle Varianten)', f: fmtInt, better: 'up', rel: true, sum: true },
+  ad_cvr: { l: 'Conversion Werbung', f: fmtPct, better: 'up' },
+  org_cvr: { l: 'Conversion organisch', f: fmtPct, better: 'up' },
+  acos: { l: 'ACOS', f: fmtPct, better: 'down', goal: () => GOAL.acos },
+  ad_share: { l: 'Werbeanteil Umsatz', f: fmtPct, better: 'down', goal: () => GOAL.ad_share },
+};
+const isoAdd = (iso, n) => { const d = new Date(iso + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+const WD = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'];
+const wday = iso => WD[new Date(iso + 'T12:00:00Z').getUTCDay()];
+const monOf = iso => isoAdd(iso, -((new Date(iso + 'T12:00:00Z').getUTCDay() + 6) % 7));
+const dayDiff = (a, b) => Math.round((new Date(b + 'T12:00:00Z') - new Date(a + 'T12:00:00Z')) / 864e5);
+function isoWeek(iso) { const d = new Date(iso + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + 3 - (d.getUTCDay() + 6) % 7); const y = new Date(Date.UTC(d.getUTCFullYear(), 0, 4)); return 1 + Math.round(((d - y) / 864e5 - 3 + (y.getUTCDay() + 6) % 7) / 7); }
+const wdr = (a, b) => a === b ? `${wday(a)} ${dShort(a)}` : `${wday(a)} ${dShort(a)}–${wday(b)} ${dShort(b)}`;
+function snapNear(map, iso, tol = 2) {
+  if (!map) return null;
+  for (let i = 0; i <= tol; i++) for (const s of i ? [-i, i] : [0]) { const v = map[isoAdd(iso, s)]; if (v != null) return v; }
+  return null;
+}
+const topPos = row => { const v = [row.organic ? row.organic[row.organic.length - 1] : null, ...Object.values(row.variants || {}).map(x => (x.organic || []).slice(-1)[0])].filter(x => x != null); return v.length ? Math.min(...v) : null; };
+function top5Now(p) { const rows = (p.ranks && p.ranks.rows) || []; const inn = rows.filter(r => { const t = topPos(r); return t != null && t <= 5; }); return { n: rows.length ? inn.length : null, total: rows.length, kws: inn.map(r => r.keyword) }; }
+const aggR = (daily, from, to) => { const rows = daily.filter(d => d.date >= from && d.date <= to); return rows.length ? Object.assign(agg(rows, rows.length), { n: rows.length }) : null; };
+const ratios = a => a ? { acos: a.acos, ad_share: a.ad_share, ad_cvr: a.ad_cvr, org_cvr: a.org_cvr } : {};
+const sums = a => a ? { units: a.units, sales: a.sales } : {};
+const pfIf = (q, from, to) => q && q.from === from && q.to === to ? q.net : null;
+// Kalenderwoche von „gestern“ (letzter Tag mit Daten): Summen Mo…gestern, Quoten Mo…vorgestern (Werbezuordnung von gestern ist unvollständig)
+function weekModel(p) {
+  const h = HIST && HIST.products ? HIST.products[p.key] : null, dl = p.daily || [];
+  if (!dl.length) return null;
+  const G = dl[dl.length - 1].date, M = monOf(G), n = dayDiff(M, G) + 1, rest = 7 - n, S = isoAdd(M, 6);
+  const daily = (h ? h.daily : dl).filter(d => d.date <= G);
+  let rF = M, rT = isoAdd(G, -1), rPrev = false;
+  if (rT < M) { rF = isoAdd(M, -7); rT = isoAdd(M, -1); rPrev = true; }
+  const cur = aggR(daily, M, G), curR = aggR(daily, rF, rT);
+  const pvS = aggR(daily, isoAdd(M, -7), isoAdd(G, -7)), pvR = rPrev ? aggR(daily, isoAdd(rF, -7), isoAdd(rT, -7)) : aggR(daily, isoAdd(rF, -7), isoAdd(rT, -7));
+  const pf = p.profit || {}, T5 = top5Now(p);
+  const CV = Object.assign(sums(cur), ratios(curR), { bsr: p.kpis ? p.kpis.bsr_main : null, top5: T5.n, profit: pfIf(pf.w, M, G) });
+  const PV = Object.assign(sums(pvS), ratios(pvR), {
+    bsr: h ? snapNear(h.bsr, isoAdd(G, -6), 1) : null, top5: h && h.top5 ? (snapNear(h.top5, isoAdd(G, -6), 1) || {}).n : null,
+    profit: pfIf(pf.pwd, isoAdd(M, -7), isoAdd(G, -7)) });
+  // Prognose bis Sonntag: Stand + Tagesschnitt der letzten 14 Tage × Resttage
+  const r14 = aggR(daily, isoAdd(G, -13), G), d14 = r14 ? r14.n : 0;
+  const FC = { sales: cur && d14 ? cur.sales + r14.sales / d14 * rest : null, units: cur && d14 ? Math.round(cur.units + r14.units / d14 * rest) : null,
+    profit: CV.profit != null && pf['14'] ? CV.profit + pf['14'].net / 14 * rest : null };
+  // volle Vorwochen (Mo–So) + aktuelle Woche als letzter Punkt
+  const series = [];
+  for (let j = 1; j <= 8; j++) {
+    const f = isoAdd(M, -7 * j), t = isoAdd(f, 6), a = aggR(daily, f, t);
+    if (!a || a.n < 6) break;
+    const pr = h && h.profit7 ? h.profit7[t] : null, t5 = h && h.top5 ? snapNear(h.top5, isoAdd(t, 1), 1) : null;
+    series.unshift(Object.assign({ from: f, to: t, main_only: daily.some(d => d.date >= f && d.date <= t && d.main_only) }, sums(a), ratios(a),
+      { bsr: h ? snapNear(h.bsr, isoAdd(t, 1), 1) : null, top5: t5 ? t5.n : null, profit: pr ? pr.net : null }));
+  }
+  const last = Object.assign({ from: M, to: n === 7 ? G : S, cur: true, fc: n < 7 }, rPrev ? {} : ratios(curR),
+    { bsr: CV.bsr, top5: CV.top5, units: n < 7 ? FC.units : CV.units, sales: n < 7 ? FC.sales : CV.sales, profit: n < 7 ? FC.profit : CV.profit });
+  series.push(last);
+  return { G, M, S, n, rest, rF, rT, rPrev, cur, curR, CV, PV, FC, series, kw: isoWeek(G), pvLabel: wdr(isoAdd(M, -7), isoAdd(G, -7)) };
+}
+// Mini-Zeitstrahl der letzten 4 Wochen in jeder Kachel (letzter Punkt = aktuelle Woche, bei Summen die Prognose)
+const fmtShort = (id, v) => id === 'profit' || id === 'sales' ? Math.round(v).toLocaleString('de-DE') + ' €' : KPI[id].f(v);
+function spark(WM, id) {
+  if (!WM) return '';
+  const m = KPI[id], pts = WM.series.filter(x => x[id] != null).slice(-4);
+  if (pts.length < 2) return '';
+  const w = 200, h = 26, px = 5, vals = pts.map(x => x[id]);
+  let lo = Math.min(...vals), hi = Math.max(...vals); if (hi === lo) { hi += 1; lo -= 1; }
+  const X = i => px + (w - 2 * px) * i / (pts.length - 1);
+  const Y = v => { const r = (v - lo) / (hi - lo); return 3 + (h - 6) * (id === 'bsr' ? r : 1 - r); };
+  const cls = i => { if (!i) return ''; const up = vals[i] > vals[i - 1], dn = vals[i] < vals[i - 1]; return !up && !dn ? '' : (m.better === 'up') === up ? 'good' : 'bad'; };
+  const isFc = x => x.cur && x.fc && m.sum;
+  return `<div class="spk"><svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-hidden="true"><polyline points="${pts.map((x, i) => X(i).toFixed(1) + ',' + Y(x[id]).toFixed(1)).join(' ')}"/>${pts.map((x, i) => `<circle cx="${X(i).toFixed(1)}" cy="${Y(x[id]).toFixed(1)}" r="2.6" class="${cls(i)} ${isFc(x) ? 'fc' : ''}"/>`).join('')}</svg>
+    <div class="spv">${pts.map((x, i) => `<span class="${cls(i)}" title="${isFc(x) ? 'Prognose ' : ''}KW ${isoWeek(x.from)} (${dShort(x.from)}–${dShort(x.to)}): ${m.f(x[id])}">${isFc(x) ? '~' : ''}${fmtShort(id, x[id])}<i>${x.cur ? (isFc(x) ? 'Prognose' : 'KW ' + isoWeek(x.from) + ' bisher') : 'KW ' + isoWeek(x.from)}</i></span>`).join('')}</div></div>`;
+}
+function trendHtml(id, cur, prev, lab) {
+  const m = KPI[id];
+  if (cur == null || prev == null) return `<span class="trend na" title="Kein Vergleichswert">–</span>`;
+  const diff = cur - prev, up = diff > 0, tt = `${lab || 'Vorwoche'}: ${m.f(prev)}`;
+  const flat = m.cnt ? diff === 0 : m.rel ? Math.abs(diff) / Math.max(Math.abs(prev), 1) < 0.005 : m.abs ? Math.abs(diff) < 0.5 : Math.abs(diff) < 0.05;
+  if (flat) return `<span class="trend flat" title="${esc(tt)}">→ ±0</span>`;
+  const good = (m.better === 'up') === up;
+  const txt = m.cnt ? (up ? '+' : '−') + Math.abs(diff) : m.rel ? (up ? '+' : '−') + Math.abs(diff / prev * 100).toLocaleString('de-DE', { maximumFractionDigits: 1 }) + ' %'
+    : m.abs ? (up ? '+' : '−') + fmtEur(Math.abs(diff))
+    : (up ? '+' : '−') + Math.abs(diff).toLocaleString('de-DE', { maximumFractionDigits: 1 }) + ' Pp.';
+  return `<span class="trend ${good ? 'good' : 'bad'}" title="${esc(tt)}">${up ? '▲' : '▼'} ${txt}</span>`;
+}
+function fcHtml(WM, id) {
+  const m = KPI[id], g = m.goal ? m.goal() : null;
+  if (!WM) return '';
+  if (WM.n === 7) { const v = WM.CV[id]; return v == null || g == null ? '' : `<div class="fcl">${goalTxt((v > g ? 'Wochenziel erreicht' : 'Wochenziel verfehlt') + ' (' + m.f(g) + ')', v, g, false)}</div>`; }
+  const v = WM.FC[id];
+  if (v == null) return `<div class="fcl muted2">Prognose bis ${wday(WM.S)} ${dShort(WM.S)}: noch keine Daten</div>`;
+  const ok = g != null ? v > g : null;
+  return `<div class="fcl">Prognose bis ${wday(WM.S)} ${dShort(WM.S)}: <b class="${ok == null ? '' : ok ? 'green' : 'red'}">~${fmtShort(id, v)}</b>${g != null ? `<br>${goalTxt((ok ? 'Wochenziel erreichbar' : 'Wochenziel in Gefahr') + ' (' + m.f(g) + ')', v, g, false)}` : ''}</div>`;
+}
+const tlBtn = id => `<button class="tl" onclick="openTrend('${id}')" title="Verlauf der letzten Wochen" aria-label="Verlauf ${esc(KPI[id].l)}"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="1,12 5,7 9,9 15,3"/><polyline points="11,3 15,3 15,7"/></svg></button>`;
+function openTrend(id) {
+  const p = DATA.products.find(x => x.key === current), m = KPI[id], WM = weekModel(p);
+  const W = WM ? WM.series.filter(w => w[id] != null) : [];
+  let body;
+  if (W.length < 2) body = '<div class="muted" style="padding:20px 0">Noch zu wenig Wochen mit Daten.</div>';
+  else {
+    const w = 640, hgt = 230, pl = 14, pr = 14, pt = 30, pb = 44, vals = W.map(x => x[id]);
+    const g = m.goal ? m.goal() : null;
+    let lo = Math.min(...vals, g ?? Infinity), hi = Math.max(...vals, g ?? -Infinity);
+    if (hi === lo) { hi += 1; lo -= 1; } const padv = (hi - lo) * 0.12; lo -= padv; hi += padv;
+    const X = i => pl + (w - pl - pr) * (W.length === 1 ? 0.5 : i / (W.length - 1));
+    const Y = v => id === 'bsr' ? pt + (hgt - pt - pb) * (v - lo) / (hi - lo) : pt + (hgt - pt - pb) * (1 - (v - lo) / (hi - lo));
+    const pts = W.map((x, i) => `${X(i).toFixed(1)},${Y(x[id]).toFixed(1)}`).join(' ');
+    const gl = g != null ? `<line x1="${pl}" x2="${w - pr}" y1="${Y(g)}" y2="${Y(g)}" class="tgoal"/><text x="${w - pr}" y="${Y(g) - 5}" text-anchor="end" class="tgl">Ziel ${m.f(g)}</text>` : '';
+    const dots = W.map((x, i) => {
+      const prev = i ? W[i - 1][id] : null, up = prev != null && x[id] > prev, dn = prev != null && x[id] < prev;
+      const cls = prev == null || (!up && !dn) ? '' : ((m.better === 'up') === up ? 'good' : 'bad');
+      const anchor = i === 0 ? 'start' : i === W.length - 1 ? 'end' : 'middle', fc = x.cur && x.fc && m.sum;
+      return `<circle cx="${X(i)}" cy="${Y(x[id])}" r="4.5" class="tdot ${cls} ${fc ? 'fc' : ''}"><title>KW ${isoWeek(x.from)} ${dShort(x.from)}–${dShort(x.to)}: ${fc ? 'Prognose ' : ''}${m.f(x[id])}</title></circle>
+        <text x="${X(i)}" y="${Y(x[id]) - 10}" text-anchor="${anchor}" class="tval">${fc ? '~' : ''}${m.f(x[id])}</text>
+        <text x="${X(i)}" y="${hgt - pb + 18}" text-anchor="${anchor}" class="tlab">KW ${isoWeek(x.from)}${x.cur ? (fc ? ' Prognose' : ' bisher') : ''}</text>
+        <text x="${X(i)}" y="${hgt - pb + 32}" text-anchor="${anchor}" class="tlab">${dShort(x.from)}–${dShort(x.to)}</text>`;
+    }).join('');
+    body = `<svg viewBox="0 0 ${w} ${hgt}" class="tchart" role="img" aria-label="Verlauf ${esc(m.l)}">${gl}<polyline points="${pts}" class="tline"/>${dots}</svg>
+      <div class="muted" style="font-size:12px;margin-top:6px">Je Punkt eine Kalenderwoche Mo–So · letzter Punkt = aktuelle Woche${m.sum ? ' (hohler Punkt = Prognose bis Sonntag aus Stand + Tagesschnitt der letzten 14 Tage)' : ' bis vorgestern'}${id === 'bsr' ? ' · BSR: Stand zum Wochenende, kleiner ist besser (Achse umgedreht)' : ''}${id === 'profit' ? ' · Gewinn aus Sellerboard, erst ab KW 47 vorhanden' : ''}${id === 'top5' ? ' · vor dem 19.11. nur 5 Keywords verfolgt' : ''}${W.some(x => x.main_only) && ['acos', 'ad_share', 'ad_cvr', 'org_cvr'].includes(id) ? ' · Wochen vor 27.11. nur mit Werbedaten der Haupt-ASIN' : ''}</div>`;
+  }
+  const el = document.getElementById('trendModal');
+  el.querySelector('.tm-h').textContent = m.l + ' · ' + (p.name || '');
+  el.querySelector('.tm-b').innerHTML = body;
+  el.hidden = false;
+}
+function closeTrend(e) { if (!e || e.target.id === 'trendModal' || e.target.classList.contains('tm-x')) document.getElementById('trendModal').hidden = true; }
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeTrend(); });
+
+// Profit-Check heute: 14-Uhr-Lauf (profit_check.py, Sellerboard + Amazon-Werbekosten) oder Button (profit_live.php, Server-Lauf)
+const isoNow = () => { const n = new Date(); return new Date(n.getTime() - n.getTimezoneOffset() * 6e4).toISOString().slice(0, 10); };
+const genKey = g => g ? g.replace(/^(\d\d)\.(\d\d)\.(\d{4}) (\d\d:\d\d)$/, '$3$2$1 $4') : '';
+function todaySrc() {
+  // Button-Lauf nur nehmen, wenn die Bestellungen geladen wurden – sonst bleibt der 14-Uhr-Stand stehen
+  const d = isoNow(), c = [TODAY, LIVE && LIVE.orders_ok !== false ? LIVE : null].filter(t => t && t.products && t.date === d);
+  return c.sort((x, y) => genKey(y.generated).localeCompare(genKey(x.generated)))[0] || null;
+}
+const liveRunning = () => LIVE && LIVE.date === isoNow() && LIVE.status === 'running';
+async function liveCall(action) {
+  const r = await (await fetch('profit_live.php', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action }) })).json();
+  if (r.ok === false) throw new Error(r.error || 'Fehler');
+  return r;
+}
+function redrawToday(msg) {
+  const el = document.getElementById('todayBox'), p = DATA && DATA.products.find(x => x.key === current);
+  if (el && p) el.outerHTML = todayHtml(p, msg);
+}
+async function liveStart() {
+  const b = document.getElementById('liveBtn'); if (b) { b.disabled = true; b.textContent = 'Startet …'; }
+  try { LIVE = await liveCall('start'); redrawToday(); }
+  catch (e) { redrawToday('Start fehlgeschlagen: ' + e.message); }
+  liveLoop();
+}
+function liveLoop() {
+  clearTimeout(LIVE_T);
+  if (!liveRunning()) return;
+  LIVE_T = setTimeout(async () => {
+    try { const r = await liveCall('poll'); if (!r.busy) LIVE = r; redrawToday(); } catch (e) { redrawToday('Abfrage fehlgeschlagen: ' + e.message); }
+    liveLoop();
+  }, 30000);
+}
+function todayHtml(p, msg) {
+  if (DAY !== 'latest') return '';
+  const T = todaySrc(), q = T ? T.products[p.key] : null, run = liveRunning(), live = T && T.sales_source === 'Amazon-Bestellungen';
+  const btn = `<button class="td-btn" id="liveBtn" onclick="liveStart()" ${run ? 'disabled' : ''} title="Server-Lauf: Bestellungen von heute + Werbekosten direkt von Amazon, Kosten hochgerechnet mit den Sellerboard-Sätzen der letzten 14 Tage">${run ? 'Läuft seit ' + esc((LIVE.started || '').slice(-5)) + ' Uhr …' : 'Profit jetzt prüfen'}</button>`;
+  const it = (l, v, s) => `<div class="td-i"><div class="td-l">${l}</div><div class="td-v">${v}</div>${s ? `<div class="td-s">${s}</div>` : ''}</div>`;
+  const L = LIVE && LIVE.date === isoNow() ? LIVE : null;
+  const errs = [msg, T && T.ads_error, ...((L && L.errors) || [])].filter((x, i, a) => x && a.indexOf(x) === i);
+  const note = errs.length ? `<div class="td-note td-err">${errs.map(esc).join(' · ')}</div>` : '';
+  if (!q) return `<div class="todaybox" id="todayBox"><div class="td-h"><span class="td-t">Heute <span class="muted2">· noch kein Profit-Check für heute</span></span>${btn}</div>${note}</div>`;
+  const wk = q.week, gP = GOAL.profit7, gS = GOAL.sales, adsOpen = q.ads_amazon == null && !(q.ads_sellerboard != null && !live);
+  const src = live
+    ? `Button-Lauf: Umsatz aus Amazon-Bestellungen (${fmtInt(T.orders)} Best.), Kosten hochgerechnet mit Sellerboard-Sätzen ${esc(T.unit_costs_from || '')}, Werbekosten ${T.ads_source === 'Amazon Ads API' ? 'direkt aus Amazon Ads' : run ? 'kommen noch (Amazon-Report läuft, meist 20–40 Min.)' : 'fehlen'}`
+    : `Profit-Check, Werbekosten ${T.ads_source === 'Amazon Ads API' ? 'direkt aus Amazon Ads' : (T.ads_error ? 'aus Sellerboard (Amazon-Abruf fehlgeschlagen)' : 'aus Sellerboard')}`;
+  const adTxt = q.ads_amazon != null ? `${fmtEur(-q.ads_amazon)} <span class="muted2"${q.ads_sellerboard != null ? ` title="Sellerboard meldet bisher ${fmtEur(-q.ads_sellerboard)}"` : ''}>(Amazon)</span>`
+    : adsOpen ? `<span class="muted2" style="font-size:14px">${run ? 'läuft …' : 'fehlt'}</span>` : `${fmtEur(-q.ads_sellerboard)} <span class="muted2">(Sellerboard)</span>`;
+  const est = q.estimated_units ? ` · davon ${fmtInt(q.estimated_units)} ohne Preis (Ø-Preis)` : '';
+  return `<div class="todaybox" id="todayBox"><div class="td-h"><span class="td-t">Heute bis ${esc(T.generated.slice(-5))} Uhr <span class="muted2">· ${wday(T.date)} ${dShort(T.date)} · ${src}</span></span>${btn}</div><div class="td-g">
+    ${it('Umsatz heute', fmtEur(q.sales), fmtInt(q.units) + ' Einheiten' + est)}
+    ${it('Werbekosten heute', adTxt, q.ad_sales != null ? 'Werbeumsatz ' + fmtEur(q.ad_sales) + (q.ad_sales ? ' · ACOS ' + fmtPct(-q.ads_amazon / q.ad_sales * 100) : '') : '')}
+    ${it(adsOpen ? 'Gewinn heute vor Werbung' : 'Gewinn heute (operativ)', `<span class="${q.net >= 0 ? 'green' : 'red'}">${fmtEur(q.net)}</span>`, q.margin != null ? 'Marge ' + fmtPct(q.margin) + (live ? ' · Hochrechnung' : '') : '')}
+    ${wk ? it(`Woche KW ${isoWeek(wk.from)} inkl. heute`, `${fmtEur(wk.net)} Gewinn · ${fmtEur(wk.sales)} Umsatz`, wk.fc_net != null ? `Prognose So: <b class="${wk.fc_net > gP ? 'green' : 'red'}">~${fmtShort('profit', wk.fc_net)}</b> ${wk.fc_net > gP ? '✓' : '✗'} Ziel ${gP} € · <b class="${wk.fc_sales > gS ? 'green' : 'red'}">~${fmtShort('sales', wk.fc_sales)}</b> ${wk.fc_sales > gS ? '✓' : '✗'} Ziel ${fmtShort('sales', gS)}` : '') : ''}
+  </div>${note}</div>`;
+}
+function render(p) {
+  if (!p || p.status === 'pending') return `<div class="empty">${esc(p?.name)}: wird beim nächsten täglichen Lauf befüllt.</div>`;
+  const k = p.kpis || {}, be = p.break_even_acos;
+  const dl = p.daily || [];
+  const P = [['14 Tage', agg(dl, 14)], ['7 Tage', agg(dl, 7, 1)], ['Gestern ⚠', agg(dl, 1)], ['Vorgestern', agg(dl, 1, 1)], ['Vor 3 Tagen', agg(dl, 1, 2)]];
+  const P7 = P[1][1];
+  if (p.month) P.unshift(['Vormonat', mAgg(p.month)]);
+  const hasAds = dl.some(d => d.ad_clicks != null);
+  const pf = p.profit, PK = (p.month ? ['m'] : []).concat(['14', '7', '1', '2', '3']), NC = PK.length + 1;
+  const prow = (label, f, cls, sub) => `<tr><td>${label}${sub ? `<div class="muted" style="font-size:11px">${sub}</div>` : ''}</td>${PK.map(k => { const q = pf[k], mc = k === 'm' ? 'mcol' : ''; return q ? `<td class="num ${mc} ${cls ? cls(q) : ''}">${f(q)}</td>` : `<td class="num ${mc} muted">–</td>`; }).join('')}</tr>`;
+  const row = (label, f, cls, sub) => `<tr><td>${label}${sub ? `<div class="muted" style="font-size:11px">${sub}</div>` : ''}</td>${P.map(([, a]) => `<td class="num ${a.label ? 'mcol' : ''} ${cls ? cls(a) : ''}">${f(a)}</td>`).join('')}</tr>`;
+  const WM = weekModel(p), CV = WM ? WM.CV : {}, PV = WM ? WM.PV : {}, CR = (WM && WM.curR) || {}, CU = (WM && WM.cur) || {};
+  const tr = id => trendHtml(id, CV[id], PV[id], id === 'bsr' || id === 'top5' ? 'vor 7 Tagen' : KPI[id].sum ? 'Vorwoche ' + (WM ? WM.pvLabel : '') : 'Vorwoche gleiche Tage');
+  const KW = WM ? `KW ${WM.kw}` : '7 T.';
+  const sumRange = WM ? `${wdr(WM.M, WM.G)} · Tag ${WM.n} von 7` : '';
+  const rRange = WM ? `${wdr(WM.rF, WM.rT)}${WM.rPrev ? ' · Vorwoche (diese Woche ab Mittwoch)' : ' · ohne gestern'}` : '';
+  const rKW = WM && WM.rPrev ? `KW ${isoWeek(WM.rF)}` : KW;
+  const T5 = top5Now(p), pW = CV.profit;
+  let h = todayHtml(p) + `<div class="kpiwrap"><div class="kpis">
+    <div class="kpi"><div class="l">BSR ${tlBtn('bsr')}</div><div class="v">${fmtInt(k.bsr_main)} ${tr('bsr')}</div><div class="s">${esc(k.bsr_main_cat || '')}${k.bsr_sub ? ' · #' + k.bsr_sub + ' ' + esc(k.bsr_sub_cat || '') : ''}</div>${spark(WM, 'bsr')}</div>
+    <div class="kpi"><div class="l">Top-10-Keywords in Top 5 ${tlBtn('top5')}</div><div class="v">${T5.n == null ? '–' : T5.n + ' <span style="font-size:15px;opacity:.6">/ ' + T5.total + '</span>'} ${tr('top5')}</div><div class="s">organisch Platz 1–5 heute (beste Variante)</div>${spark(WM, 'top5')}</div>
+    <div class="kpi"><div class="l">Gewinn ${KW} (operativ) ${tlBtn('profit')}</div><div class="v">${pW == null ? '–' : fmtEur(pW)} ${tr('profit')}</div><div class="s">${sumRange}${pW == null ? '<br>Sellerboard-Wochenwert kommt mit dem nächsten Tageslauf' : pf && pf.w && pf.w.margin != null ? '<br>Marge ' + fmtPct(pf.w.margin) : ''}</div>${fcHtml(WM, 'profit')}${spark(WM, 'profit')}</div>
+    <div class="kpi"><div class="l">Umsatz ${KW} ${tlBtn('sales')}</div><div class="v">${fmtEur(CU.sales)} ${tr('sales')}</div><div class="s">${sumRange}${CU.ad_sales != null ? `<br>${fmtEur(CU.ad_sales)} Werbung · ${fmtEur(CU.org_sales)} organisch` : ''}</div>${fcHtml(WM, 'sales')}${spark(WM, 'sales')}</div>
+    <div class="kpi"><div class="l">Einheiten ${KW} ${tlBtn('units')}</div><div class="v">${fmtInt(CU.units)} ${tr('units')}</div><div class="s">${sumRange} · alle Varianten${CU.ad_units != null ? `<br>${fmtInt(CU.ad_units)} Werbung · ${fmtInt(CU.org_units)} organisch` : ''}</div>${WM && WM.n < 7 && WM.FC.units != null ? `<div class="fcl">Prognose bis ${wday(WM.S)} ${dShort(WM.S)}: <b>~${fmtInt(Math.round(WM.FC.units))}</b></div>` : ''}${spark(WM, 'units')}</div>
+  </div><div class="kpis r2">
+    <div class="kpi"><div class="l">Conversion Werbung ${rKW} ${tlBtn('ad_cvr')}</div><div class="v">${fmtPct(CR.ad_cvr)} ${tr('ad_cvr')}</div><div class="s">${rRange}<br>${fmtInt(CR.ad_units)} Einh. aus ${fmtInt(CR.ad_clicks)} Klicks</div>${spark(WM, 'ad_cvr')}</div>
+    <div class="kpi"><div class="l">Conversion organisch ${rKW} ${tlBtn('org_cvr')}</div><div class="v">${fmtPct(CR.org_cvr)} ${CR.org_cvr == null ? '' : tr('org_cvr')}</div><div class="s">${rRange}<br>${CR.org_cvr == null && CR.sessions ? `nicht messbar (${fmtInt(CR.ad_clicks)} Werbeklicks bei ${fmtInt(CR.sessions)} Sitzungen)` : CR.org_sessions != null ? fmtInt(CR.org_units) + ' Einh. aus ' + fmtInt(CR.org_sessions) + ' Sitzungen' : ''}<br>gesamt ${fmtPct(CR.cvr)} (Einheiten ÷ Sitzungen)</div>${spark(WM, 'org_cvr')}</div>
+    <div class="kpi"><div class="l">ACOS ${rKW} ${tlBtn('acos')}</div><div class="v"><span class="${goalCls(CR.acos, GOAL.acos, true)}">${fmtPct(CR.acos)}</span> ${tr('acos')}</div><div class="s">${rRange}<br>${goalTxt('Ziel ≤ ' + GOAL.acos + ' %', CR.acos, GOAL.acos, true)}<br>${be ? 'Gewinnschwelle ~' + be + ' % (' + esc(p.break_even_source || 'Annahme') + ')' : ''}${p.break_even_acos_si != null && p.break_even_acos_si !== be ? `<br>Scale Insights: ${p.break_even_acos_si} %` : ''}</div>${spark(WM, 'acos')}</div>
+    <div class="kpi"><div class="l">Werbeanteil Umsatz ${rKW} ${tlBtn('ad_share')}</div><div class="v"><span class="${goalCls(CR.ad_share, GOAL.ad_share, true)}">${fmtPct(CR.ad_share)}</span> ${tr('ad_share')}</div><div class="s">${rRange}<br>${goalTxt('Ziel ≤ ' + GOAL.ad_share + ' %', CR.ad_share, GOAL.ad_share, true)} · organisch ${fmtPct(CR.ad_share == null ? null : 100 - CR.ad_share)}</div>${spark(WM, 'ad_share')}</div>
+  </div></div>`;
+  h += `<h2>Kennzahlen <span class="hint">14 Tage · 7 Tage bis vorgestern · einzelne Tage (gestern = ${dl.length ? dShort(dl[dl.length - 1].date) : '–'})${p.month ? ' · links Vormonat ' + esc(p.month.label) + ' zum Vergleich (Summe ganzer Monat)' : ''} · organisch = gesamt minus Werbung</span></h2>${YDISC.replace('Für Entscheidungen', 'Auch „davon organisch“ ist für gestern zu hoch. Für Entscheidungen')}
+  <div class="tw"><table class="kz"><tr><th></th>${P.map(([l, a]) => `<th class="num ${a.label ? 'mcol' : ''}">${l}<div class="muted" style="font-size:11px;font-weight:400">${a.label ? esc(a.label) : a.from ? (a.from === a.to ? dShort(a.from) : dShort(a.from) + '–' + dShort(a.to)) : ''}</div></th>`).join('')}</tr>
+  ${grp('umsatz', false, row('<b>Umsatz</b>', a => two(fmtEur(a.sales), `<b class="pc ad">${fmtPct(a.ad_share)}</b> Werbung · ${fmtEur(a.ad_sales)}<br><b class="pc org">${fmtPct(a.ad_share == null ? null : 100 - a.ad_share)}</b> organisch · ${fmtEur(a.org_sales)}`), null, 'alle Varianten'))}
+  ${grp('einheiten', false, row('<b>Einheiten</b>', a => { const pc = (v, c) => `<b class="pc ${c}">${a.units && v != null ? fmtPct(v / a.units * 100) : '–'}</b>`; return two(fmtInt(a.units), `${pc(a.ad_units, 'ad')} Werbung · ${fmtInt(a.ad_units)}<br>${pc(a.org_units, 'org')} organisch · ${fmtInt(a.org_units)}`); }, null, 'alle Varianten'))}
+  ${grp('traffic', true, row('<b>Conversion</b>', a => two(fmtPct(a.cvr), `Werbung ${fmtPct(a.ad_cvr)}`), null, 'gesamt · darunter Werbung'),
+    det(row('Sitzungen gesamt', a => fmtInt(a.sessions), null, 'organisch + Werbung')) +
+    det(row('Werbeklicks', a => fmtInt(a.ad_clicks), null, 'Sponsored Products, alle Varianten')) +
+    det(row('Conversion gesamt', a => fmtPct(a.cvr), null, 'Einheiten / Sitzungen')) +
+    det(row('Conversion Werbung', a => fmtPct(a.ad_cvr), null, 'Werbe-Einheiten / Werbeklicks')) +
+    det(row('Werbeklicks je Sitzung', a => a.sessions && a.ad_clicks != null ? (a.ad_clicks / a.sessions).toLocaleString('de-DE', { maximumFractionDigits: 2 }) : '–', null, 'nahe 1 = fast jeder Besuch kommt über Werbung')))}
+  ${grp('werbung', true, row('<b>Werbung</b>', a => two(`<span class="${acosClass(a.acos, be)}">ACOS ${fmtPct(a.acos)}</span>`, `Kosten ${fmtEur(a.ad_cost)}`), null, 'ACOS · darunter Werbekosten'),
+    det(row('Werbekosten', a => fmtEur(a.ad_cost))) + det(row('Werbeumsatz', a => fmtEur(a.ad_sales))) +
+    det(row('ACOS', a => fmtPct(a.acos), a => acosClass(a.acos, be), 'Werbekosten / Werbeumsatz')))}
+  ${pf ? grp('gewinn', true, prow('<b>Gewinn</b>', q => two(`<span class="${q.net < 0 ? 'red' : 'green'}">${fmtEur(q.net)}</span>`, `Marge <span class="${q.margin == null ? '' : q.margin < 0 ? 'red' : q.margin < 10 ? 'yellow' : 'green'}">${fmtPct(q.margin)}</span><br>Gewinnschwelle ${fmtPct(q.be_acos)} ACOS`), null, 'operativ, alle Varianten · Sellerboard'),
+    `<tr class="det note"><td colspan="${NC}" class="muted">Sellerboard (Stand ${esc(p.profit_fetched ? dShort(p.profit_fetched) : '')}), operativ: nur Verkaufskosten, ohne Erstattungen, Lagergebühren, Multichannel-Versand, Amazon-Erstattungen und sonstige Kosten. Gewinnschwelle = ACOS, bei dem der Gewinn 0 wäre (Gewinn vor Werbung / Umsatz).</td></tr>` +
+    det(prow('Umsatz (brutto)', q => fmtEur(q.sales))) +
+    det(prow('USt', q => fmtEur(Math.abs(q.vat)))) +
+    det(prow('Wareneinsatz', q => fmtEur(Math.abs(q.cogs)))) +
+    det(prow('Amazon-Gebühren', q => fmtEur(Math.abs(q.fees)), null, 'Verkaufsprovision + FBA-Versandgebühr')) +
+    det(prow('Werbekosten', q => fmtEur(Math.abs(q.ads)))) +
+    det(prow('Gewinn vor Werbung', q => fmtEur(q.before_ads))) +
+    det(prow('Gewinn je Einheit', q => fmtEur(q.net_per_unit))) +
+    det(prow('ROI', q => fmtPct(q.roi))) +
+    det(prow('<span class="muted">nicht berücksichtigt</span>', q => `<span class="muted">${fmtEur(q.excluded)}</span>`, null, 'Differenz zum Sellerboard-Nettogewinn: Erstattungen, Lager, MCF, Amazon-Erstattungen u. a.')) +
+    (((pf['14'] || {}).variants || []).length > 1 ? `<tr class="det sub"><td colspan="${NC}"><b>je Variante</b></td></tr>` + pf['14'].variants.map(v0 => det(prow(`${esc(v0.label)} <span class="muted" style="font-size:11px">${esc(v0.asin)}</span>`, q => { const v = (q.variants || []).find(x => x.asin === v0.asin); return v ? two(`<span class="${v.net < 0 ? 'red' : 'green'}">${fmtEur(v.net)}</span>`, `${fmtInt(v.units)} St. · Marge ${fmtPct(v.margin)}<br>Gewinnschwelle ${fmtPct(v.be_acos)}`) : '–'; }))).join('') : '')) : ''}
+  </table></div>${hasAds ? '' : '<div class="muted" style="font-size:12px;margin-top:6px">Werbeklicks/-einheiten für diesen Stand noch nicht vorhanden.</div>'}`;
+
+  // Empfehlungen
+  const recs = p.recommendations || [], nHoch = recs.filter(r => r.priority === 'hoch').length;
+  h += secOpen('reco', 'Empfehlungen', `${recs.length}${nHoch ? ` · <span class="pill hoch">${nHoch} hoch</span>` : ''}`, 'vom täglichen Lauf, nichts davon wird automatisch umgesetzt');
+  h += recs.map(r => `<div class="reco"><div class="t"><span class="pill ${r.priority}">${esc(r.priority)}</span>${esc(r.title)}</div><div class="d">${esc(r.detail)}</div></div>`).join('') || '<div class="muted">Keine Empfehlungen.</div>';
+
+  h += '</div></details>';
+
+  // Aktionen
+  const openActs = (p.actions || []).filter(a => !a.inline && !['executed', 'rejected', 'undone'].includes((LOG[a.id] || {}).status)).length;
+  h += secOpen('acts', 'Aktionen zum Bestätigen', openActs ? `<span class="pill mittel">${openActs} offen</span>` : '0 offen', 'Bestätigen führt die Änderung sofort bei Amazon aus (06–22 Uhr, max. ±30 %, Wert vorher prüfbar)') + actionsHtml(p) + '</div></details>';
+  const pch = CH.filter(c => c.product === p.key);
+  h += secOpen('log', 'Änderungsprotokoll', `${pch.length}${pch.some(c => c.status === 'executed' && isRecent(c)) ? ` · <span class="chg">${pch.filter(c => c.status === 'executed' && isRecent(c)).length} in ${RECENT_DAYS} T.</span>` : ''}`, `alles, was über dieses Tool bei Amazon geändert wurde, neueste zuerst · gelb markiert = in den letzten ${RECENT_DAYS} Tagen geändert`) + (pch.length
+    ? `<div class="tw"><table><tr><th>Wann</th><th>Wo geändert</th><th>Keyword / Target</th><th>Kampagne</th><th class="num">Vorher</th><th class="num">Nachher</th><th>Status</th></tr>${pch.slice(0, 15).map(c => `<tr class="${c.status === 'executed' && isRecent(c) ? 'waschg' : ''}"><td style="white-space:nowrap">${esc(c.at)}</td><td>${esc(c.source)}</td><td>${esc(c.label)}</td><td>${esc(c.campaign)}</td><td class="num">${c.status === 'drift' ? '–' : chVal(c, c.previous)}</td><td class="num">${c.status === 'drift' ? '–' : chVal(c, c.value)}</td><td>${chStatus(c)}</td></tr>`).join('')}</table></div>${pch.length > 15 ? `<div style="margin-top:4px">${logBtn('alle Änderungen ' + p.name, pch)}</div>` : ''}`
+    : '<div class="muted">Noch keine Änderungen über das Tool.</div>') + '</div></details>';
+
+  // Ranking
+  const r = p.ranks || { dates: [], rows: [] };
+  const mk = r.rows.find(x => x.market)?.market;
+  const ncol = r.dates.length + 7;
+  h += `<h2>Organisches Ranking, Markt &amp; Kampagnen <span class="hint">Top 10 Keywords nach Suchvolumen · Ranking letzte 7 Tage + heute · ↳ Zeilen = weitere Varianten (Live-Suche, Seite 1–2, Verlauf ab 29.11.) · grün = besser als Vortag · Markt = alle Käufe unter dem Suchbegriff bei Amazon${mk ? ' (' + esc(mk.period) + ')' : ''}</span></h2><div class="tw"><table class="rk"><tr><th>Keyword</th>${r.dates.map((d, i) => `<th class="num ${i === r.dates.length - 1 ? 'today' : ''}">${i === r.dates.length - 1 ? 'Heute' : dShort(d)}</th>`).join('')}<th class="num">Anzeige heute</th><th class="num mk">Suchen</th><th class="num mk">Käufe Markt</th><th class="num mk">Conv. Markt</th><th class="num mk">eure Käufe</th><th class="num mk">eure Conv.</th></tr>`;
+  r.rows.slice().sort((x, y) => (y.market?.searches ?? -1) - (x.market?.searches ?? -1)).forEach(row => {
+    const m = row.market;
+    const kwEnts = chOf(new Set((row.campaigns || []).map(c => String(c.keyword_id))));
+    h += `<tr class="kwrow ${kwEnts.some(c => c.status === 'executed' && isRecent(c)) ? 'waschg' : ''}"><td><b>${esc(row.keyword)}</b>${row.variants && Object.keys(row.variants).length > 1 ? ' <span class="muted" style="font-size:11px">1er</span>' : ''}${kwEnts.some(c => c.status === 'executed' && isRecent(c)) ? '<span class="chg">geändert</span>' : ''}${logBtn('Keyword „' + row.keyword + '“', kwEnts)}</td>`;
+    row.organic.forEach((v, i) => {
+      let prev = null; for (let j = i - 1; j >= 0; j--) if (row.organic[j] != null) { prev = row.organic[j]; break; }
+      h += rankCell(v, prev).replace('<td class="num', i === row.organic.length - 1 ? '<td class="num today' : '<td class="num');
+    });
+    const tl = (row.campaigns || []).filter(c => c.on && c.tos_last).sort((a, b) => b.tos_last[0].localeCompare(a.tos_last[0]) || b.tos_last[1] - a.tos_last[1])[0];
+    h += `<td class="num">${row.ad_today == null ? '–' : row.ad_today}${row.ad_today != null && row.ad_today <= 5 ? ' ✅' : ''}${tl ? `<div class="${tosCls(tl.tos_last[1])}" style="font-size:11px" title="höchster Top-of-Search-Anteil eurer aktiven Kampagnen am ${dShort(tl.tos_last[0])}">TOS ${fmtPct(tl.tos_last[1])}</div>` : ''}</td>`;
+    h += m ? `<td class="num mk">${fmtInt(m.searches)}</td><td class="num mk">${fmtInt(m.purchases)}</td><td class="num mk">${fmtPct(m.cvr)}</td><td class="num mk">${fmtInt(m.our_purchases)} <span class="muted">(${fmtPct(m.purchase_share)})</span>${orgHtml(m)}</td><td class="num mk ${m.our_cvr != null && m.cvr != null ? (m.our_cvr >= m.cvr ? 'green' : 'red') : ''}">${fmtPct(m.our_cvr)}</td></tr>`
+      : `<td class="num mk muted" colspan="5">keine Marktdaten</td></tr>`;
+    const vs = row.variants || {};
+    Object.entries(vs).filter(([l]) => l !== '1er').forEach(([l, v]) => {
+      const seen = v.organic.some(x => x != null) || v.ad.some(x => x != null);
+      h += `<tr class="varrow ${seen ? '' : 'none'}"><td><span class="muted">↳</span> ${esc(l)}${seen ? '' : ' <span class="muted" style="font-size:11px">nicht auf Seite 1–2</span>'}</td>`;
+      v.organic.forEach((x, i) => {
+        let prev = null; for (let j = i - 1; j >= 0; j--) if (v.organic[j] != null) { prev = v.organic[j]; break; }
+        h += rankCell(x, prev).replace('<td class="num', i === v.organic.length - 1 ? '<td class="num today' : '<td class="num');
+      });
+      const at = v.ad[v.ad.length - 1];
+      h += `<td class="num">${at == null ? '<span class="muted">–</span>' : at + (at <= 5 ? ' ✅' : '')}</td><td class="mk" colspan="5"></td></tr>`;
+    });
+    const cs = row.campaigns;
+    if (cs) {
+      h += `<tr class="camprow"><td colspan="${ncol}">${cs.length ? `<div class="muted" style="font-size:12px;margin:2px 0 4px">Kampagnenwerte: 7 Tage ${p.ranks.camp_window ? fmtD(p.ranks.camp_window[0]) + '–' + fmtD(p.ranks.camp_window[1]) : ''} (bis vorgestern, gestern ist wegen nachlaufender Bestellungen noch ungenau)</div><table class="ct${OFF_OPEN.has('kw:' + row.keyword) ? ' showoff' : ''}"><tr><th>Variante</th><th>Kampagne</th><th>Match</th><th class="num">Impr.</th><th class="num">Klicks</th><th class="num">CTR</th><th class="num">Ø CPC</th><th class="num">Best.</th><th class="num" title="Conversion = Bestellungen ÷ Klicks">Conv.</th><th class="num">ACOS</th><th class="num" title="Top-of-Search-Impression-Share: Anteil eurer Anzeige an allen Impressionen ganz oben auf Seite 1 für die Suchbegriffe dieses Keywords. Grün ab 30 %, gelb 10–30 %, rot unter 10 %. Klein darunter: letzter Tag mit Daten.">TOS-Anteil ⓘ</th><th class="num">Gebot</th><th></th></tr>` + offSort(p, cs).map(c => {
+        const [con, cwhy] = campState(p, c.campaign_id, c.on, c.off_reason);
+        const pill = onoffBtn(p, c.campaign_id, c.on, c.off_reason, c.keyword_id, '');
+        const cn = campHtml(p, c.campaign_id, c.campaign).replace(/^<(span|button) class="onoff[^>]*>[^<]*<\/(span|button)> /, '');
+        return `<tr class="${con === false ? 'isoff' : ''}" data-act="${c.action_id}"><td>${esc(c.variant)}</td><td>${pill}${cn}${con === false && cwhy ? `<div class="muted" style="font-size:11px">${esc(cwhy)}</div>` : ''}</td><td>${c.ad_type ? `<span class="pill" style="background:#ede7f6;color:#4527a0;font-size:10px;padding:1px 5px;border-radius:8px;margin-right:4px" title="Sponsored Brands${c.ad_type === 'SBV' ? ' Video' : ''} · nur Anzeige, Gebot hier nicht änderbar">${c.ad_type === 'SBV' ? 'SB-Video' : 'SB'}</span>` : ''}${esc(c.match)}${c.similar ? `<div class="muted" style="font-size:11px">als „${esc(c.keyword_text)}“</div>` : ''}</td>
+          <td class="num">${fmtInt(c.impr_7d)}</td><td class="num">${fmtInt(c.clicks_7d)}</td><td class="num">${fmtPct(c.ctr_7d)}</td><td class="num">${fmtEur(c.cpc_7d)}</td><td class="num">${fmtInt(c.orders_7d)}</td><td class="num">${fmtPct(cvrOf(c.orders_7d, c.clicks_7d))}</td><td class="num ${acosClass(c.acos_7d, be)}">${fmtPct(c.acos_7d)}</td>${tosCell(c)}
+          ${bidCell(c.action_id, c.bid)}</tr>`;
+      }).join('') + offToggle('kw:' + row.keyword, offCount(p, cs), 13) + '</table>' : '<span class="muted">Kein Keyword mit diesem Text (auch nicht in anderer Schreibweise) in einer Anzeigengruppe dieses Artikels.</span>'}</td></tr>`;
+    }
+  });
+  h += `</table></div><div class="muted" style="font-size:11px;margin-top:4px">Markt: Amazon Search Query Performance (alle Anbieter, ca. 30 Tage, endet mit der letzten vollständigen Woche). eure Conv. grün = besser als der Markt. Gebot speichern gilt sofort bei Amazon (06–22 Uhr, max. ±30 % pro Schritt, 0,10–3,00 €); die Nachtregel senkt ab 21 Uhr weiter relativ zum gesetzten Gebot.</div>`;
+
+  // Produkt-Targets
+  const pt = p.product_targets;
+  if (pt) {
+    const PP = ['1', '2', '3', '7'].includes(TPERIOD) && pt.items.every(it => it.rows.every(r => r.p[TPERIOD])) ? TPERIOD : '14';
+    h += `<h2>Produkt-Targets <span class="hint">Werbung auf Konkurrenz-ASINs · Impressionen = wie oft eure Anzeige auf deren Seite/in deren Umfeld ausgespielt wurde</span></h2>
+    <div class="pbtn">${PERIODS.map(([v, l]) => pBtn(p, v, l, PP === v, false)).join(' ')}</div>${PP === '1' ? YDISC : ''}`;
+    if (!pt.items.length) h += '<div class="muted">Keine aktiven Produkt-Targets.</div>';
+    else {
+      h += `<div class="tw"><table class="rk"><tr><th>Ziel-ASIN</th><th class="num">Impressionen</th><th class="num">Klicks</th><th class="num">CTR</th><th class="num">Ø CPC</th><th class="num">Kosten</th><th class="num">Best.</th><th class="num">Conv.</th><th class="num">ACOS</th></tr>`;
+      pt.items.forEach(it => {
+        const t = it.rows.reduce((s, r) => { const x = r.p[PP]; ['impr', 'clicks', 'cost', 'orders', 'sales'].forEach(k => s[k] += x[k] || 0); return s; }, { impr: 0, clicks: 0, cost: 0, orders: 0, sales: 0 });
+        const info = [it.price, it.rating ? '★ ' + it.rating : null, it.bought ? it.bought + ' gekauft/Monat' : null].filter(Boolean).join(' · ');
+        h += `<tr class="kwrow"><td><a href="https://www.amazon.de/dp/${esc(it.asin)}" target="_blank" rel="noopener"><b>${esc(it.asin)}</b></a>${it.brand ? ` <span class="pill brand">${esc(it.brand)}</span>` : ''} <span title="${esc(it.product_name || it.title || '')}">${esc((it.product_name || it.title || 'Produktname nicht abrufbar').slice(0, 110))}${(it.product_name || '').length > 110 ? ' …' : ''}</span>${info ? `<div class="muted" style="font-size:11px">${esc(info)}</div>` : ''}</td>
+          <td class="num">${fmtInt(t.impr)}</td><td class="num">${fmtInt(t.clicks)}</td><td class="num">${t.impr ? fmtPct(t.clicks / t.impr * 100) : '–'}</td><td class="num">${t.clicks ? fmtEur(t.cost / t.clicks) : '–'}</td><td class="num">${fmtEur(t.cost)}</td><td class="num">${fmtInt(t.orders)}</td><td class="num">${t.clicks ? fmtPct(t.orders / t.clicks * 100) : '–'}</td><td class="num ${acosClass(t.sales ? t.cost / t.sales * 100 : null, be)}">${t.sales ? fmtPct(t.cost / t.sales * 100) : (t.cost ? '∞' : '–')}</td></tr>`;
+        h += `<tr class="camprow"><td colspan="9"><table class="ct${OFF_OPEN.has('pt:' + it.asin) ? ' showoff' : ''}"><tr><th>Variante</th><th>Kampagne</th><th>Art</th><th class="num">Impr.</th><th class="num">Klicks</th><th class="num">CTR</th><th class="num">Ø CPC</th><th class="num">Best.</th><th class="num" title="Conversion = Bestellungen ÷ Klicks">Conv.</th><th class="num">ACOS</th><th class="num">Gebot</th><th></th></tr>` + offSort(p, it.rows).map(c => {
+          const x = c.p[PP];
+          return `<tr class="${isOff(p, c) ? 'isoff' : ''}" data-act="${c.action_id}"><td>${esc(c.variant)}</td><td>${campHtml(p, c.campaign_id, c.campaign)}</td><td>${esc(c.expr)}</td>
+            <td class="num">${fmtInt(x.impr)}</td><td class="num">${fmtInt(x.clicks)}</td><td class="num">${fmtPct(x.ctr)}</td><td class="num">${fmtEur(x.cpc)}</td><td class="num">${fmtInt(x.orders)}</td><td class="num">${fmtPct(cvrOf(x.orders, x.clicks))}</td><td class="num ${acosClass(x.acos, be)}">${fmtPct(x.acos)}</td>
+            ${bidCell(c.action_id, c.bid)}</tr>`;
+        }).join('') + offToggle('pt:' + it.asin, offCount(p, it.rows), 12) + '</table></td></tr>';
+      });
+      h += `</table></div><div class="muted" style="font-size:11px;margin-top:4px">Amazon liefert keine Seitenaufrufe fremder ASINs – „gekauft/Monat“ (Konkurrenzanalyse) zeigt grob, wie groß der Ziel-Artikel ist. Bestellungen nach 7-Tage-Zuordnung, die letzten Tage sind noch vorläufig. Zeitraum-Umschalter gilt auch für „Keywords &amp; Targets“.</div>`;
+    }
+  }
+
+  // Conversion
+  const daily = p.daily || [];
+  h += `<h2>Conversion letzte 14 Tage <span class="hint">Sitzungen enthalten organischen und Werbe-Traffic</span></h2>${chart(daily)}`;
+  h += `<div class="tw"><table><tr><th>Tag</th><th class="num">Sitzungen</th><th class="num">Werbeklicks</th><th class="num">Einheiten</th><th class="num">davon Werbung</th><th class="num">davon organisch</th><th class="num">Conv. gesamt</th><th class="num">Conv. Werbung</th><th class="num">Umsatz</th><th class="num">Werbeumsatz</th><th class="num">Organisch</th><th class="num">Werbekosten</th><th class="num">ACOS</th></tr>`;
+  daily.slice().reverse().forEach(d => {
+    const a = agg([d], 1);
+    h += `<tr><td>${dShort(d.date)}</td><td class="num">${fmtInt(d.sessions)}</td><td class="num">${fmtInt(d.ad_clicks_all ?? d.ad_clicks)}</td><td class="num">${fmtInt(d.units)}</td><td class="num">${fmtInt(d.ad_units_all ?? d.ad_units)}</td><td class="num">${fmtInt(a.org_units)}</td><td class="num">${fmtPct(a.cvr)}</td><td class="num">${fmtPct(a.ad_cvr)}</td><td class="num">${fmtEur(d.sales)}</td><td class="num">${fmtEur(a.ad_sales)}</td><td class="num">${fmtEur(a.org_sales)}</td><td class="num">${fmtEur(a.ad_cost)}</td><td class="num ${acosClass(a.acos, be)}">${fmtPct(a.acos)}</td></tr>`;
+  });
+  h += `</table></div><div class="muted" style="font-size:11px;margin-top:4px">Amazon trennt Sitzungen nicht nach Herkunft, und mehrere Werbeklicks eines Kunden innerhalb von 24 Std. zählen als eine Sitzung – daher keine organische Conversion. Organische Einheiten/Umsatz = gesamt minus Werbung (Werbung nach Klickdatum, gesamt nach Bestelldatum; einzelne Tage können daher leicht abweichen). Werbewerte der letzten 7 Tage sind noch vorläufig (Amazon ordnet Bestellungen bis 7 Tage nach dem Klick zu).`;
+  h += `</table></div>`;
+
+  // Targets
+  const tWhat = t => t.kw_text ? `<span class="muted" style="font-size:11px">Keyword ${esc(t.match || '')}</span> <b>${esc(t.kw_text)}</b>`
+    : t.target_asin ? `<span class="muted" style="font-size:11px">Produkt</span> <b>${esc(t.target_title || 'Titel noch nicht geladen')}</b><div class="muted" style="font-size:11px">${t.target_brand ? esc(t.target_brand) + ' · ' : ''}<a href="https://www.amazon.de/dp/${esc(t.target_asin)}" target="_blank" rel="noopener">${esc(t.target_asin)}</a>${/erweitert/.test(t.name) ? ' (erweitert)' : ''}</div>`
+    : `<span class="muted" style="font-size:11px">Auto</span> <b>${esc(t.name)}</b>`;
+  const tTable = (rows, title, hint) => `<div><h3 style="margin:14px 0 6px">${title} <span class="hint">${hint}</span></h3><div class="tw"><table><tr><th>Keyword / Target</th><th class="num">Impr.</th><th class="num">Klicks</th><th class="num">CTR</th><th class="num">Ø CPC</th><th class="num">Kosten</th><th class="num">Best.</th><th class="num">ACOS</th><th class="num">Conv.</th><th class="num">Gebot</th><th></th></tr>` +
+    ((rows || []).map(t => {
+      const [ton, twhy] = campState(p, t.campaign_id, t.on, t.off_reason); const off = ton === false; t = Object.assign({}, t, { off_reason: twhy });
+      const st = onoffBtn(p, t.campaign_id, t.on, t.off_reason, t.kind === 'keyword' ? t.entity_id : '', t.kind && t.kind !== 'keyword' ? t.entity_id : '');
+      const camp = t.campaign_id && (p.campaign_meta || {})[t.campaign_id] ? campHtml(p, t.campaign_id, t.campaign).replace(/^<(span|button) class="onoff[^>]*>[^<]*<\/(span|button)> /, '') : esc(t.campaign || '');
+      return `<tr class="${off ? 'isoff' : ''}" ${t.action_id ? `data-act="${t.action_id}"` : ''}><td class="wrap">${st}${tWhat(t)}<div style="font-size:11px;margin-top:1px">beworben: <b>${esc(p.name)}${t.variant ? ' ' + esc(t.variant) : ''}</b></div><div class="muted" style="font-size:11px">${camp}${off && t.off_reason ? ' · ' + esc(t.off_reason) : ''}</div></td>
+        <td class="num">${fmtInt(t.impr)}</td><td class="num">${fmtInt(t.clicks)}</td><td class="num">${fmtPct(t.ctr)}</td><td class="num">${fmtEur(t.cpc)}</td><td class="num">${fmtEur(t.spend)}</td><td class="num">${fmtInt(t.orders)}</td><td class="num ${acosClass(t.acos, be)}">${t.acos == null && t.spend ? '∞' : fmtPct(t.acos)}</td><td class="num">${fmtPct(t.cvr)}</td>
+        ${t.action_id ? bidCell(t.action_id, t.bid) : `<td class="num">${fmtEur(t.bid)}</td><td></td>`}</tr>`;
+    }).join('') || '<tr><td colspan="11" class="muted">Keine Einträge.</td></tr>') +
+    `</table></div></div>`;
+  const tbp = p.targets_by_period || { '14': { good: p.targets_good, bad: p.targets_bad } };
+  const per = tbp[TPERIOD] ? TPERIOD : '14';
+  const plab = Object.fromEntries(PERIODS);
+  h += `<h2>Keywords &amp; Targets <span class="hint">Zeitraum:</span> ${PERIODS.map(([x]) => pBtn(p, x, plab[x], x === per, !tbp[x])).join(' ')}</h2>${per === '1' ? YDISC : ''}`;
+  h += tTable(tbp[per].good, 'Läuft gut', 'Top 10 nach Klicks · ACOS ≤ Gewinnschwelle · ' + plab[per]) + tTable(tbp[per].bad, 'Zu teuer', 'Top 10 nach Klicks · ACOS über Gewinnschwelle oder ohne Bestellung · ' + plab[per]);
+  h += `<div class="muted" style="font-size:11px;margin-top:4px">Alle Kampagnen inkl. pausierter (an/aus = Kampagne, Anzeigengruppe und Keyword/Target aktiv). Gebot speichern gilt sofort bei Amazon (06–22 Uhr, max. ±30 % pro Schritt, 0,10–3,00 €). ✎ ändert den Kampagnennamen bei Amazon.</div>`;
+
+  // Konkurrenz
+  h += `<h2>Konkurrenz <span class="hint">live von Amazon.de, Hauptkeyword</span></h2><div class="tw"><table><tr><th>ASIN</th><th>Produkt</th><th class="num">Preis</th><th class="num">Bewertung</th><th class="num">Gekauft/Monat</th><th class="num">Organisch</th><th class="num">Anzeige</th><th>Notiz</th></tr>`;
+  (p.competitors || []).forEach(c => {
+    h += `<tr class="${c.ours ? 'ours' : ''}"><td><a href="https://www.amazon.de/dp/${esc(c.asin)}" target="_blank" rel="noopener">${esc(c.asin)}</a></td><td class="wrap">${esc(c.title)}</td><td class="num">${esc(c.price || '–')}</td><td class="num">${esc(c.rating || '–')}</td><td class="num">${esc(c.bought || '–')}</td><td class="num">${c.organic ?? '–'}</td><td class="num">${c.ad ?? '–'}</td><td class="wrap">${esc(c.note || '')}</td></tr>`;
+  });
+  h += `</table></div>`;
+
+  h += `<div class="notes">Erstellt: ${esc(DATA.generated_at)} · Daten bis: ${esc(DATA.data_through)}${(p.notes || []).map(n => '<br>• ' + esc(n)).join('')}</div>`;
+  return h;
+}
+setThm();
+loadIndex();
+</script>
+<div id="trendModal" hidden onclick="closeTrend(event)"><div class="tm" role="dialog" aria-modal="true"><div class="tm-top"><div class="tm-h"></div><button class="tm-x" onclick="closeTrend(event)" aria-label="Schließen">×</button></div><div class="tm-b"></div></div></div>
+</body>
+</html>

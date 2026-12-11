@@ -1,0 +1,9 @@
+# Nimmt diesen Ordner von der Basic-Auth des /tools/-Verzeichnisses aus, damit der
+# All-Inkl-Cronjob nightrule.php ohne Login aufrufen kann. nightrule.php prüft
+# stattdessen selbst den ?token=... Parameter (cron_token aus der Kampagnen-Konfiguration).
+AuthType None
+Require all granted
+
+<FilesMatch "\.(json|lock)$">
+    Require all denied
+</FilesMatch>

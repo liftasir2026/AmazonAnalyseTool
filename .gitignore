@@ -1,0 +1,13 @@
+# Zugangsdaten nie ins Repo
+.env
+.cloud-env
+*.secret
+# Arbeitsdateien und Server-Zustand
+tmp/
+state/*
+!state/.htaccess
+cron/*.lock
+__pycache__/
+.DS_Store
+# Tagesdaten liegen auf dem Server (werden zu Beginn jedes Laufs geholt)
+data/

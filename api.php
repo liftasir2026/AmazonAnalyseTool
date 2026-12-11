@@ -1,0 +1,446 @@
+<?php
+/**
+ * Aktionen der Artikel-Analyse ausführen (Amazon Ads API, Sponsored Products v3).
+ *
+ * GET  api.php?action=state                       → Status aller Aktionen (Protokoll)
+ * GET  api.php?action=changes                     → alle Änderungen über alle Tage (je Keyword/Target/Kampagne)
+ * POST api.php  {action:"check",   id}            → aktuellen Wert bei Amazon lesen (ändert nichts)
+ * POST api.php  {action:"execute", id, value}     → ausführen (mit Drift-Prüfung und Grenzen)
+ * POST api.php  {action:"reject",  id}            → ablehnen
+ * POST api.php  {action:"undo",    id}            → ausgeführte Aktion zurücknehmen
+ *
+ * Aktionen stehen in data/<datum>.json unter products[].actions[] (vom täglichen Lauf erzeugt).
+ * Der Status wird in state/actions_log.json gespeichert (wird vom Deploy nie überschrieben).
+ * Zugriff: liegt unter /tools/ und damit hinter dem Tools-Login.
+ */
+declare(strict_types=1);
+header('Content-Type: application/json; charset=utf-8');
+date_default_timezone_set('Europe/Berlin');
+ini_set('serialize_precision', '-1');
+ini_set('display_errors', '0');
+
+const API_BASE = 'https://advertising-api-eu.amazon.com';
+const ALLOWED_TYPES = ['keyword_bid', 'target_bid', 'keyword_state', 'target_state', 'placement_tos', 'create_exact', 'campaign_name'];
+const BID_MIN = 0.10;
+const BID_MAX = 3.00;
+const MAX_BID_CHANGE = 0.30;   // ±30 % pro Aktion
+const TOS_MAX = 200;           // Top-of-Search-Aufschlag in %
+const HOUR_FROM = 6;           // Ausführung nur 06:00–21:59 (Nachtregel in Scale Insights)
+const HOUR_TO = 22;
+
+function out(array $data, int $code = 200): void { http_response_code($code); echo json_encode($data, JSON_UNESCAPED_UNICODE); exit; }
+function fail(string $msg, int $code = 400): void { out(['ok' => false, 'error' => $msg], $code); }
+
+function cfg(): array {
+    foreach ([__DIR__ . '/../campaign/all-inkl-cron/config.php', __DIR__ . '/../AmazonCampaignTool/all-inkl-cron/config.php'] as $p) {
+        if (is_file($p)) return require $p;
+    }
+    fail('Ads-API-Konfiguration nicht gefunden', 500);
+}
+
+// ---------- Status-Protokoll ----------
+function log_path(): string { $d = __DIR__ . '/state'; if (!is_dir($d)) mkdir($d, 0775, true); return $d . '/actions_log.json'; }
+function log_read(): array { $p = log_path(); return is_file($p) ? (json_decode((string)file_get_contents($p), true) ?: []) : []; }
+function log_write(string $id, array $entry): array {
+    $fp = fopen(log_path(), 'c+'); flock($fp, LOCK_EX);
+    $raw = stream_get_contents($fp); $all = $raw ? (json_decode($raw, true) ?: []) : [];
+    $all[$id] = array_merge($all[$id] ?? [], $entry, ['updated_at' => date('d.m.Y H:i')]);
+    $all[$id]['history'][] = ['at' => date('d.m.Y H:i'), 'status' => $entry['status'] ?? null, 'value' => $entry['value'] ?? null, 'previous' => $entry['previous'] ?? null, 'msg' => $entry['message'] ?? null];
+    ftruncate($fp, 0); rewind($fp); fwrite($fp, json_encode($all, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT)); fflush($fp); flock($fp, LOCK_UN); fclose($fp);
+    return $all[$id];
+}
+
+// ---------- Aktion aus der Tagesdatei laden ----------
+function find_action(string $id): array {
+    if (!preg_match('/^(\d{4}-\d{2}-\d{2})-[a-z0-9-]+$/', $id, $m)) fail('Ungültige Aktions-ID');
+    $file = __DIR__ . '/data/' . $m[1] . '.json';
+    if (!is_file($file)) fail('Tagesdatei nicht gefunden');
+    $data = json_decode((string)file_get_contents($file), true);
+    foreach ($data['products'] ?? [] as $p) foreach ($p['actions'] ?? [] as $a) if (($a['id'] ?? '') === $id) return $a;
+    fail('Aktion nicht gefunden', 404);
+}
+
+// ---------- Änderungsprotokoll je Keyword/Target/Kampagne (über alle Tage) ----------
+function source_of(array $a): string {
+    $r = $a['reason'] ?? '';
+    if (str_contains($r, 'Ranking-Tabelle')) return 'Ranking-Tabelle';
+    if (str_contains($r, 'Keywords & Targets')) return 'Keywords & Targets';
+    if (str_contains($r, 'Produkt-Target')) return 'Produkt-Targets';
+    if (($a['type'] ?? '') === 'campaign_state') return 'Kampagne an/aus';
+    if (($a['type'] ?? '') === 'campaign_name') return 'Kampagnenname';
+    return 'Aktionen zum Bestätigen';
+}
+function changes(): array {
+    $days = []; $out = [];
+    foreach (log_read() as $id => $l) {
+        if (!preg_match('/^(\d{4}-\d{2}-\d{2})-([a-z0-9]+)-/', (string)$id, $m)) continue;
+        if (!array_key_exists($m[1], $days)) {
+            $f = __DIR__ . '/data/' . $m[1] . '.json'; $idx = [];
+            if (is_file($f)) foreach ((json_decode((string)file_get_contents($f), true)['products'] ?? []) as $p)
+                foreach ($p['actions'] ?? [] as $a) $idx[$a['id'] ?? ''] = $a + ['_product' => $p['key'] ?? ''];
+            $days[$m[1]] = $idx;
+        }
+        $a = $days[$m[1]][$id] ?? null;
+        if (!$a && str_ends_with((string)$id, '-st') && ($b = $days[$m[1]][substr((string)$id, 0, -3)] ?? null)) $a = ['type' => 'campaign_state', 'label' => 'Kampagnenstatus'] + $b;
+        if (!$a) continue;
+        foreach ($l['history'] ?? [] as $h) {
+            if (!in_array($h['status'] ?? '', ['executed', 'undone', 'drift'], true)) continue;
+            $prev = $h['previous'] ?? null; $val = $h['value'] ?? null;
+            if (preg_match('/:\s*(.+?)\s*→\s*(.+)$/u', (string)($h['msg'] ?? ''), $mm)) { $prev ??= $mm[1]; $val = $mm[2]; }
+            $t = DateTime::createFromFormat('d.m.Y H:i', (string)$h['at']);
+            $out[] = ['at' => $h['at'], 'ts' => $t ? $t->format('Y-m-d H:i') : '', 'status' => $h['status'], 'previous' => $prev, 'value' => $val,
+                      'msg' => $h['msg'] ?? '', 'id' => $id, 'product' => $a['_product'], 'type' => $a['type'] ?? '', 'entity_id' => (string)($a['entity_id'] ?? ''),
+                      'campaign_id' => (string)($a['campaign_id'] ?? ''), 'label' => $a['label'] ?? '', 'campaign' => $a['campaign_name'] ?? '', 'source' => source_of($a)];
+        }
+    }
+    usort($out, fn($x, $y) => strcmp($y['ts'], $x['ts']));
+    return $out;
+}
+
+// ---------- Amazon Ads API ----------
+function token(array $c): string {
+    static $t = null; if ($t) return $t;
+    $ch = curl_init('https://api.amazon.com/auth/o2/token');
+    curl_setopt_array($ch, [CURLOPT_POST => true, CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 30,
+        CURLOPT_POSTFIELDS => http_build_query(['grant_type' => 'refresh_token', 'refresh_token' => $c['refresh_token'], 'client_id' => $c['client_id'], 'client_secret' => $c['client_secret']])]);
+    $body = (string)curl_exec($ch); $code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    $d = json_decode($body, true);
+    if ($code !== 200 || empty($d['access_token'])) fail('Amazon-Anmeldung fehlgeschlagen', 502);
+    return $t = $d['access_token'];
+}
+function ads(string $method, string $path, string $media, array $body): array {
+    $c = cfg();
+    $ch = curl_init(API_BASE . $path);
+    curl_setopt_array($ch, [CURLOPT_CUSTOMREQUEST => $method, CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 30,
+        CURLOPT_POSTFIELDS => json_encode($body),
+        CURLOPT_HTTPHEADER => ['Authorization: Bearer ' . token($c), 'Amazon-Advertising-API-ClientId: ' . $c['client_id'],
+            'Amazon-Advertising-API-Scope: ' . $c['profile_id'], 'Content-Type: ' . $media, 'Accept: ' . $media]]);
+    $resp = (string)curl_exec($ch); $code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    $d = json_decode($resp, true);
+    if ($code >= 300) fail('Amazon-API-Fehler ' . $code . ': ' . substr($resp, 0, 300), 502);
+    return is_array($d) ? $d : [];
+}
+
+const MEDIA = ['keyword' => 'application/vnd.spKeyword.v3+json', 'target' => 'application/vnd.spTargetingClause.v3+json', 'campaign' => 'application/vnd.spCampaign.v3+json'];
+
+/** Liest den aktuellen Wert (Gebot, Status oder TOS-%) und das Rohobjekt. */
+function ads_current(array $a): array {
+    $t = $a['type']; $id = (string)$a['entity_id'];
+    if (str_starts_with($t, 'keyword')) {
+        $r = ads('POST', '/sp/keywords/list', MEDIA['keyword'], ['keywordIdFilter' => ['include' => [$id]]]);
+        $o = $r['keywords'][0] ?? null;
+    } elseif (str_starts_with($t, 'target')) {
+        $r = ads('POST', '/sp/targets/list', MEDIA['target'], ['targetIdFilter' => ['include' => [$id]]]);
+        $o = $r['targetingClauses'][0] ?? null;
+    } else {
+        $r = ads('POST', '/sp/campaigns/list', MEDIA['campaign'], ['campaignIdFilter' => ['include' => [$id]]]);
+        $o = $r['campaigns'][0] ?? null;
+    }
+    if (!$o) fail('Objekt bei Amazon nicht gefunden', 404);
+    if ($t === 'campaign_name') $v = (string)$o['name'];
+    elseif (str_ends_with($t, '_bid')) $v = isset($o['bid']) ? round((float)$o['bid'], 2) : null;
+    elseif (str_ends_with($t, '_state')) $v = strtolower((string)$o['state']);
+    else { $v = 0; foreach ($o['dynamicBidding']['placementBidding'] ?? [] as $pb) if ($pb['placement'] === 'PLACEMENT_TOP') $v = (int)$pb['percentage']; }
+    return [$v, $o];
+}
+
+/** Schreibt den neuen Wert zu Amazon. */
+function apply_value(array $a, $value, array $obj): void {
+    $t = $a['type']; $id = (string)$a['entity_id'];
+    if ($t === 'keyword_bid' || $t === 'keyword_state') {
+        $k = ['keywordId' => $id] + ($t === 'keyword_bid' ? ['bid' => (float)$value] : ['state' => strtoupper((string)$value)]);
+        $r = ads('PUT', '/sp/keywords', MEDIA['keyword'], ['keywords' => [$k]]);
+        if (!empty($r['keywords']['error'])) fail('Amazon hat abgelehnt: ' . json_encode($r['keywords']['error'], JSON_UNESCAPED_UNICODE), 502);
+    } elseif ($t === 'target_bid' || $t === 'target_state') {
+        $k = ['targetId' => $id] + ($t === 'target_bid' ? ['bid' => (float)$value] : ['state' => strtoupper((string)$value)]);
+        $r = ads('PUT', '/sp/targets', MEDIA['target'], ['targetingClauses' => [$k]]);
+        if (!empty($r['targetingClauses']['error'])) fail('Amazon hat abgelehnt: ' . json_encode($r['targetingClauses']['error'], JSON_UNESCAPED_UNICODE), 502);
+    } elseif ($t === 'campaign_name') {
+        $r = ads('PUT', '/sp/campaigns', MEDIA['campaign'], ['campaigns' => [['campaignId' => $id, 'name' => (string)$value]]]);
+        if (!empty($r['campaigns']['error'])) fail('Amazon hat abgelehnt: ' . json_encode($r['campaigns']['error'], JSON_UNESCAPED_UNICODE), 502);
+    } else {
+        $pbs = []; $found = false;
+        foreach ($obj['dynamicBidding']['placementBidding'] ?? [] as $pb) {
+            if ($pb['placement'] === 'PLACEMENT_TOP') { $pb['percentage'] = (int)$value; $found = true; }
+            $pbs[] = ['placement' => $pb['placement'], 'percentage' => (int)$pb['percentage']];
+        }
+        if (!$found) $pbs[] = ['placement' => 'PLACEMENT_TOP', 'percentage' => (int)$value];
+        $r = ads('PUT', '/sp/campaigns', MEDIA['campaign'], ['campaigns' => [['campaignId' => $id,
+            'dynamicBidding' => ['strategy' => $obj['dynamicBidding']['strategy'] ?? 'LEGACY_FOR_SALES', 'placementBidding' => $pbs]]]]);
+        if (!empty($r['campaigns']['error'])) fail('Amazon hat abgelehnt: ' . json_encode($r['campaigns']['error'], JSON_UNESCAPED_UNICODE), 502);
+    }
+}
+
+function same($a, $b): bool { if (is_string($a) && is_string($b) && !is_numeric($a)) return $a === $b; return is_numeric($a) && is_numeric($b) ? abs((float)$a - (float)$b) < 0.005 : strtolower((string)$a) === strtolower((string)$b); }
+
+function validate(array $a, $value): mixed {
+    if (!in_array($a['type'] ?? '', ALLOWED_TYPES, true)) fail('Aktionsart nicht erlaubt');
+    if ($a['type'] === 'campaign_name') {
+        $v = trim(preg_replace('/\s+/u', ' ', (string)$value));
+        if ($v === '' || mb_strlen($v) > 128) fail('Kampagnenname muss 1–128 Zeichen lang sein');
+        if (preg_match('/[<>]/', $v)) fail('Kampagnenname darf keine spitzen Klammern enthalten');
+        return $v;
+    }
+    $h = (int)date('G'); if ($h < HOUR_FROM || $h >= HOUR_TO) fail('Ausführung nur zwischen 06:00 und 22:00 Uhr (Nachtregel in Scale Insights)');
+    if (str_ends_with($a['type'], '_bid')) {
+        $v = round((float)str_replace(',', '.', (string)$value), 2);
+        if ($v < BID_MIN || $v > BID_MAX) fail('Gebot muss zwischen 0,10 € und 3,00 € liegen');
+        $old = (float)$a['old_value'];
+        if ($old > 0 && abs($v - $old) / $old > MAX_BID_CHANGE + 1e-9) fail('Änderung größer als ±30 % – bitte in mehreren Schritten');
+        return $v;
+    }
+    if (str_ends_with($a['type'], '_state')) { $v = strtolower((string)$value); if (!in_array($v, ['enabled', 'paused'], true)) fail('Status muss enabled oder paused sein'); return $v; }
+    $v = (int)$value; if ($v < 0 || $v > TOS_MAX) fail('Top-of-Search-Aufschlag muss zwischen 0 und 200 % liegen'); return $v;
+}
+
+// ---------- Nachtregel (Einstellungen fürs Dashboard; ausgeführt wird sie von cron/nightrule.php) ----------
+function nr_paths(): array { $d = __DIR__ . '/state'; if (!is_dir($d)) mkdir($d, 0775, true); return [__DIR__ . '/cron/nightrule_config.json', $d . '/nightrule_settings.json', $d . '/nightrule_state.json', $d . '/nightrule_log.json']; }
+function nr_read(string $p): array { return is_file($p) ? (json_decode((string)file_get_contents($p), true) ?: []) : []; }
+function nr_view(): array {
+    [$cfgP, $setP, $stP, $logP] = nr_paths();
+    $cfg = nr_read($cfgP); $set = nr_read($setP); $st = nr_read($stP);
+    $rules = [];
+    foreach ($cfg['rules'] ?? [] as $k => $r) {
+        $m = ['enabled' => true, 'days' => [1, 2, 3, 4, 5, 6, 7]] + $r;
+        foreach (['enabled', 'mode', 'pct', 'from_hour', 'to_hour', 'days'] as $f) if (isset($set['rules'][$k][$f])) $m[$f] = $set['rules'][$k][$f];
+        $rules[$k] = ['name' => $r['name'], 'enabled' => (bool)$m['enabled'], 'mode' => $m['mode'], 'pct' => $m['pct'], 'from_hour' => (int)$m['from_hour'],
+            'to_hour' => (int)$m['to_hour'], 'days' => array_values(array_map('intval', $m['days'])),
+            'ad_groups' => count($r['sp_ad_groups'] ?? []) + count($r['sb_ad_groups'] ?? []),
+            'phase' => $st[$k]['phase'] ?? 'day', 'since' => $st[$k]['since'] ?? null, 'items' => isset($st[$k]['items']) ? count($st[$k]['items']) : null];
+    }
+    return ['ok' => true, 'live' => (bool)($set['live'] ?? $cfg['live'] ?? false), 'rules' => $rules,
+        'log' => array_slice(array_reverse(nr_read($logP)), 0, 40), 'updated' => $set['updated'] ?? null];
+}
+function nr_save(array $in): void {
+    [$cfgP, $setP] = nr_paths();
+    $cfg = nr_read($cfgP); $set = nr_read($setP); $new = ['rules' => []];
+    foreach (($in['rules'] ?? []) as $k => $r) {
+        if (!isset($cfg['rules'][$k])) fail('Unbekannte Regel ' . $k);
+        $mode = in_array($r['mode'] ?? '', ['bid', 'pause'], true) ? $r['mode'] : fail('Art muss „Gebote senken“ oder „pausieren“ sein');
+        $f = (int)($r['from_hour'] ?? -1); $t = (int)($r['to_hour'] ?? -1);
+        if ($f < 0 || $f > 23 || $t < 0 || $t > 23 || $f === $t) fail($cfg['rules'][$k]['name'] . ': Uhrzeiten 0–23, Beginn und Ende verschieden');
+        $days = array_values(array_unique(array_filter(array_map('intval', (array)($r['days'] ?? [])), fn($d) => $d >= 1 && $d <= 7))); sort($days);
+        $pct = null;
+        if ($mode === 'bid') { $pct = (int)round((float)($r['pct'] ?? 0)); if ($pct > -5 || $pct < -90) fail($cfg['rules'][$k]['name'] . ': Senkung zwischen 5 und 90 %'); }
+        $new['rules'][$k] = ['enabled' => !empty($r['enabled']), 'mode' => $mode, 'pct' => $pct, 'from_hour' => $f, 'to_hour' => $t, 'days' => $days];
+    }
+    $new['live'] = array_key_exists('live', $in) ? (bool)$in['live'] : (bool)($set['live'] ?? false);
+    $new['updated'] = date('c');
+    file_put_contents($setP, json_encode($new, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT), LOCK_EX);
+}
+
+// ---------- Platzierung & Gebotsstrategie je SP-Kampagne (Reiter „Platzierung“) ----------
+const PL_STRAT = ['LEGACY_FOR_SALES', 'AUTO_FOR_SALES', 'MANUAL'];
+const PL_KEYS = ['top' => 'PLACEMENT_TOP', 'product' => 'PLACEMENT_PRODUCT_PAGE', 'rest' => 'PLACEMENT_REST_OF_SEARCH'];
+const PL_MAX = 900;
+function pl_log_path(): string { $d = __DIR__ . '/state'; if (!is_dir($d)) mkdir($d, 0775, true); return $d . '/placement_log.json'; }
+function pl_row(array $c): array {
+    $pb = [];
+    foreach ($c['dynamicBidding']['placementBidding'] ?? [] as $x) $pb[$x['placement']] = (int)$x['percentage'];
+    $r = ['campaign_id' => (string)$c['campaignId'], 'name' => $c['name'], 'state' => strtolower($c['state']), 'portfolio_id' => (string)($c['portfolioId'] ?? ''),
+        'targeting' => $c['targetingType'] ?? '', 'budget' => $c['budget']['budget'] ?? null, 'strategy' => $c['dynamicBidding']['strategy'] ?? 'LEGACY_FOR_SALES'];
+    foreach (PL_KEYS as $k => $amz) $r[$k] = $pb[$amz] ?? 0;
+    return $r;
+}
+function pl_view(): array {
+    $rows = []; $next = null;
+    do {
+        $body = ['stateFilter' => ['include' => ['ENABLED']], 'maxResults' => 500] + ($next ? ['nextToken' => $next] : []);
+        $r = ads('POST', '/sp/campaigns/list', MEDIA['campaign'], $body);
+        foreach ($r['campaigns'] ?? [] as $c) $rows[] = pl_row($c);
+        $next = $r['nextToken'] ?? null;
+    } while ($next);
+    $prod = [];
+    $conf = json_decode((string)@file_get_contents(__DIR__ . '/config.json'), true) ?: [];
+    foreach ($conf['products'] ?? [] as $p) if (!empty($p['portfolio_id'])) $prod[(string)$p['portfolio_id']] = $p['name'] ?? $p['key'];
+    $log = is_file(pl_log_path()) ? (json_decode((string)file_get_contents(pl_log_path()), true) ?: []) : [];
+    return ['ok' => true, 'campaigns' => $rows, 'products' => $prod, 'log' => array_slice(array_reverse($log), 0, 40)];
+}
+function pl_save(array $in): array {
+    $cid = preg_replace('/\D/', '', (string)($in['campaign_id'] ?? ''));
+    $st = (string)($in['strategy'] ?? '');
+    if ($cid === '') fail('Kampagne fehlt');
+    if (!in_array($st, PL_STRAT, true)) fail('Unbekannte Gebotsstrategie');
+    $new = [];
+    foreach (PL_KEYS as $k => $amz) {
+        $v = $in[$k] ?? 0;
+        if (!is_numeric($v) || (int)$v != $v || $v < 0 || $v > PL_MAX) fail('Aufschläge müssen ganze Zahlen zwischen 0 und ' . PL_MAX . ' % sein');
+        $new[$k] = (int)$v;
+    }
+    $c = ads('POST', '/sp/campaigns/list', MEDIA['campaign'], ['campaignIdFilter' => ['include' => [$cid]]])['campaigns'][0] ?? null;
+    if (!$c) fail('Kampagne bei Amazon nicht gefunden', 404);
+    $before = pl_row($c);
+    $pb = [];
+    foreach (PL_KEYS as $k => $amz) $pb[] = ['placement' => $amz, 'percentage' => $new[$k]];
+    $r = ads('PUT', '/sp/campaigns', MEDIA['campaign'], ['campaigns' => [['campaignId' => $cid, 'dynamicBidding' => ['strategy' => $st, 'placementBidding' => $pb]]]]);
+    if (!empty($r['campaigns']['error'])) fail('Amazon hat abgelehnt: ' . json_encode($r['campaigns']['error'], JSON_UNESCAPED_UNICODE), 502);
+    $after = pl_row(ads('POST', '/sp/campaigns/list', MEDIA['campaign'], ['campaignIdFilter' => ['include' => [$cid]]])['campaigns'][0]);
+    $log = is_file(pl_log_path()) ? (json_decode((string)file_get_contents(pl_log_path()), true) ?: []) : [];
+    $pick = fn($x) => ['strategy' => $x['strategy'], 'top' => $x['top'], 'product' => $x['product'], 'rest' => $x['rest']];
+    $log[] = ['ts' => date('c'), 'campaign_id' => $cid, 'name' => $after['name'], 'before' => $pick($before), 'after' => $pick($after)];
+    file_put_contents(pl_log_path(), json_encode(array_slice($log, -500), JSON_UNESCAPED_UNICODE), LOCK_EX);
+    return $after;
+}
+
+// ---------- Routing ----------
+if ($_SERVER['REQUEST_METHOD'] === 'GET') {
+    if (($_GET['action'] ?? '') === 'state') out(['ok' => true, 'log' => log_read()]);
+    if (($_GET['action'] ?? '') === 'changes') out(['ok' => true, 'changes' => changes()]);
+    if (($_GET['action'] ?? '') === 'nightrule') out(nr_view());
+    if (($_GET['action'] ?? '') === 'placements') out(pl_view());
+    fail('Unbekannte Anfrage');
+}
+$in = json_decode((string)file_get_contents('php://input'), true) ?: [];
+$op = $in['action'] ?? ''; $id = (string)($in['id'] ?? '');
+if ($op === 'nightrule_save') { nr_save($in); out(nr_view()); }
+if ($op === 'placement_save') out(['ok' => true, 'campaign' => pl_save($in)]);
+$a = find_action($id);
+$log = log_read()[$id] ?? [];
+
+// ---------- Exact-Kampagne aus gut laufendem Suchbegriff anlegen ----------
+const EX_BID_MIN = 0.20; const EX_BID_MAX = 2.00; const EX_BUDGET_MIN = 5; const EX_BUDGET_MAX = 30;
+const MEDIA_ADG = 'application/vnd.spAdGroup.v3+json';
+const MEDIA_PA = 'application/vnd.spProductAd.v3+json';
+const MEDIA_NEG = 'application/vnd.spNegativeKeyword.v3+json';
+
+function ok_id(array $r, string $key, string $idField, string $what): string {
+    $s = $r[$key]['success'][0][$idField] ?? null;
+    if (!$s) fail($what . ' konnte nicht angelegt werden: ' . json_encode($r[$key]['error'] ?? $r, JSON_UNESCAPED_UNICODE), 502);
+    return (string)$s;
+}
+function exact_exists(string $text): ?string {
+    $r = ads('POST', '/sp/keywords/list', MEDIA['keyword'], ['matchTypeFilter' => ['EXACT'], 'stateFilter' => ['include' => ['ENABLED', 'PAUSED']],
+        'keywordTextFilter' => ['queryTermMatchType' => 'EXACT_MATCH', 'include' => [$text]]]);
+    // Nur aktive Exact-Keywords in aktiven Kampagnen zählen als Dublette
+    $ids = [];
+    foreach ($r['keywords'] ?? [] as $k)
+        if (mb_strtolower($k['keywordText']) === mb_strtolower($text) && strtoupper($k['state']) === 'ENABLED') $ids[] = (string)$k['campaignId'];
+    if (!$ids) return null;
+    $c = ads('POST', '/sp/campaigns/list', MEDIA['campaign'], ['campaignIdFilter' => ['include' => array_values(array_unique($ids))]]);
+    foreach ($c['campaigns'] ?? [] as $camp) if (strtoupper($camp['state']) === 'ENABLED') return (string)$camp['campaignId'];
+    return null;
+}
+
+if (($a['type'] ?? '') === 'create_exact') {
+    $text = trim((string)$a['keyword_text']);
+    if ($text === '' || preg_match('/^b0[a-z0-9]{8}$/i', $text)) fail('Ungültiger Suchbegriff');
+    if ($op === 'check') out(['ok' => true, 'exists_in_campaign' => exact_exists($text)]);
+    if ($op === 'reject') {
+        if (($log['status'] ?? '') === 'executed') fail('Bereits ausgeführt – bitte „Rückgängig“ nutzen');
+        out(['ok' => true, 'entry' => log_write($id, ['status' => 'rejected', 'message' => 'abgelehnt'])]);
+    }
+    if ($op === 'execute') {
+        if (($log['status'] ?? '') === 'executed') fail('Bereits ausgeführt');
+        $bid = round((float)str_replace(',', '.', (string)($in['bid'] ?? $a['new_value']['bid'])), 2);
+        $budget = round((float)str_replace(',', '.', (string)($in['budget'] ?? $a['new_value']['budget'])), 2);
+        if ($bid < EX_BID_MIN || $bid > EX_BID_MAX) fail('Gebot muss zwischen 0,20 € und 2,00 € liegen');
+        if ($budget < EX_BUDGET_MIN || $budget > EX_BUDGET_MAX) fail('Tagesbudget muss zwischen 5 € und 30 € liegen');
+        if ($c = exact_exists($text)) fail('Für „' . $text . '“ gibt es bereits ein Exact-Keyword (Kampagne ' . $c . ') – nichts angelegt', 409);
+
+        $camp = ['name' => $a['campaign_name'], 'targetingType' => 'MANUAL', 'state' => 'ENABLED', 'startDate' => date('Y-m-d'),
+            'budget' => ['budgetType' => 'DAILY', 'budget' => $budget],
+            'dynamicBidding' => ['strategy' => 'LEGACY_FOR_SALES', 'placementBidding' => []]];
+        if (!empty($a['portfolio_id'])) $camp['portfolioId'] = (string)$a['portfolio_id'];
+        $created = [];
+        $cid = ok_id(ads('POST', '/sp/campaigns', MEDIA['campaign'], ['campaigns' => [$camp]]), 'campaigns', 'campaignId', 'Kampagne');
+        $created['campaign_id'] = $cid;
+        log_write($id, ['status' => 'partial', 'created' => $created, 'message' => 'Kampagne angelegt, weitere Schritte laufen']);
+        $agid = ok_id(ads('POST', '/sp/adGroups', MEDIA_ADG, ['adGroups' => [['campaignId' => $cid, 'name' => $a['campaign_name'], 'defaultBid' => $bid, 'state' => 'ENABLED']]]), 'adGroups', 'adGroupId', 'Anzeigengruppe');
+        $created['ad_group_id'] = $agid;
+        $created['product_ad_id'] = ok_id(ads('POST', '/sp/productAds', MEDIA_PA, ['productAds' => [['campaignId' => $cid, 'adGroupId' => $agid, 'sku' => $a['sku'], 'state' => 'ENABLED']]]), 'productAds', 'adId', 'Produktanzeige');
+        $created['keyword_id'] = ok_id(ads('POST', '/sp/keywords', MEDIA['keyword'], ['keywords' => [['campaignId' => $cid, 'adGroupId' => $agid, 'keywordText' => $text, 'matchType' => 'EXACT', 'bid' => $bid, 'state' => 'ENABLED']]]), 'keywords', 'keywordId', 'Keyword');
+        $negMsg = '';
+        if (!empty($a['source_campaign_id']) && !empty($a['source_ad_group_id'])) {
+            $r = ads('POST', '/sp/negativeKeywords', MEDIA_NEG, ['negativeKeywords' => [['campaignId' => (string)$a['source_campaign_id'], 'adGroupId' => (string)$a['source_ad_group_id'], 'keywordText' => $text, 'matchType' => 'NEGATIVE_EXACT', 'state' => 'ENABLED']]]);
+            $nid = $r['negativeKeywords']['success'][0]['negativeKeywordId'] ?? null;
+            if ($nid) { $created['negative_keyword_id'] = (string)$nid; $negMsg = ', negativ exakt in ' . ($a['source_campaign_name'] ?? 'Quellkampagne'); }
+            else $negMsg = ' (Negativ-Keyword in der Quellkampagne konnte nicht gesetzt werden)';
+        }
+        out(['ok' => true, 'entry' => log_write($id, ['status' => 'executed', 'value' => ['bid' => $bid, 'budget' => $budget], 'created' => $created,
+            'message' => 'Exact-Kampagne angelegt (' . number_format($bid, 2, ',', '') . ' €, ' . number_format($budget, 0, ',', '') . ' €/Tag)' . $negMsg])]);
+    }
+    if ($op === 'undo') {
+        if (($log['status'] ?? '') !== 'executed') fail('Nur ausgeführte Aktionen können zurückgenommen werden');
+        $cr = $log['created'] ?? [];
+        if (!empty($cr['campaign_id'])) ads('PUT', '/sp/campaigns', MEDIA['campaign'], ['campaigns' => [['campaignId' => $cr['campaign_id'], 'state' => 'PAUSED']]]);
+        if (!empty($cr['negative_keyword_id'])) ads('POST', '/sp/negativeKeywords/delete', MEDIA_NEG, ['negativeKeywordIdFilter' => ['include' => [$cr['negative_keyword_id']]]]);
+        out(['ok' => true, 'entry' => log_write($id, ['status' => 'undone', 'message' => 'Neue Kampagne pausiert, Negativ-Keyword in der Quellkampagne entfernt'])]);
+    }
+    fail('Unbekannte Aktion');
+}
+
+// ---------- Kampagne ein-/ausschalten (aus der Kampagnen-Tabelle) ----------
+// id = Kampagnennamen-Aktion (…-cn<campaignId>) → nur Kampagnen, die im Tool vorkommen. Protokoll unter <id>-st.
+// "paused": Kampagne pausieren. "enabled": Kampagne einschalten und – falls angegeben – Anzeigengruppe und
+// Keyword/Target dieser Zeile ebenfalls einschalten (sonst bliebe die Zeile trotz aktiver Kampagne aus).
+if ($op === 'toggle') {
+    if (($a['type'] ?? '') !== 'campaign_name') fail('Nur für Kampagnen');
+    $v = strtolower((string)($in['value'] ?? ''));
+    if (!in_array($v, ['enabled', 'paused'], true)) fail('Status muss enabled oder paused sein');
+    $cid = (string)$a['campaign_id'];
+    $c = ads('POST', '/sp/campaigns/list', MEDIA['campaign'], ['campaignIdFilter' => ['include' => [$cid]]])['campaigns'][0] ?? null;
+    if (!$c) fail('Kampagne bei Amazon nicht gefunden', 404);
+    $prev = strtolower((string)$c['state']); $done = [];
+    if ($prev === 'archived') fail('Kampagne ist archiviert und kann nicht mehr eingeschaltet werden');
+    $put = function (string $path, string $media, string $key, array $obj) {
+        $r = ads('PUT', $path, $media, [$key => [$obj]]);
+        if (!empty($r[$key]['error'])) fail('Amazon hat abgelehnt: ' . json_encode($r[$key]['error'], JSON_UNESCAPED_UNICODE), 502);
+    };
+    if ($v === 'enabled') {
+        $agid = null; $kid = preg_replace('/\D/', '', (string)($in['keyword_id'] ?? '')); $tid = preg_replace('/\D/', '', (string)($in['target_id'] ?? ''));
+        if ($kid !== '') {
+            $k = ads('POST', '/sp/keywords/list', MEDIA['keyword'], ['keywordIdFilter' => ['include' => [$kid]]])['keywords'][0] ?? null;
+            if (!$k || (string)$k['campaignId'] !== $cid) fail('Keyword gehört nicht zu dieser Kampagne');
+            $agid = (string)$k['adGroupId'];
+            if (strtoupper($k['state']) === 'PAUSED') { $put('/sp/keywords', MEDIA['keyword'], 'keywords', ['keywordId' => $kid, 'state' => 'ENABLED']); $done[] = 'Keyword'; }
+        } elseif ($tid !== '') {
+            $t = ads('POST', '/sp/targets/list', MEDIA['target'], ['targetIdFilter' => ['include' => [$tid]]])['targetingClauses'][0] ?? null;
+            if (!$t || (string)$t['campaignId'] !== $cid) fail('Target gehört nicht zu dieser Kampagne');
+            $agid = (string)$t['adGroupId'];
+            if (strtoupper($t['state']) === 'PAUSED') { $put('/sp/targets', MEDIA['target'], 'targetingClauses', ['targetId' => $tid, 'state' => 'ENABLED']); $done[] = 'Target'; }
+        }
+        if ($agid) {
+            $g = ads('POST', '/sp/adGroups/list', MEDIA_ADG, ['adGroupIdFilter' => ['include' => [$agid]]])['adGroups'][0] ?? null;
+            if ($g && strtoupper($g['state']) === 'PAUSED') { $put('/sp/adGroups', MEDIA_ADG, 'adGroups', ['adGroupId' => $agid, 'state' => 'ENABLED']); $done[] = 'Anzeigengruppe'; }
+        }
+    }
+    if ($prev !== $v) { $put('/sp/campaigns', MEDIA['campaign'], 'campaigns', ['campaignId' => $cid, 'state' => strtoupper($v)]); array_unshift($done, 'Kampagne'); }
+    $msg = $done ? implode(', ', $done) . ($v === 'enabled' ? ' eingeschaltet' : ' pausiert') : ($v === 'enabled' ? 'war schon aktiv' : 'war schon pausiert');
+    out(['ok' => true, 'entry' => log_write($id . '-st', ['status' => 'executed', 'value' => $v, 'previous' => $prev, 'message' => $msg])]);
+}
+
+if ($op === 'check') { [$cur] = ads_current($a); out(['ok' => true, 'current' => $cur, 'expected_old' => $a['old_value']]); }
+
+if ($op === 'reject') {
+    if (($log['status'] ?? '') === 'executed') fail('Bereits ausgeführt – bitte „Rückgängig“ nutzen');
+    out(['ok' => true, 'entry' => log_write($id, ['status' => 'rejected', 'message' => 'abgelehnt'])]);
+}
+
+// Inline-Gebote aus der Ranking-Tabelle dürfen mehrfach angepasst werden: Basis ist dann der zuletzt gesetzte Wert
+$inline = !empty($a['inline']) && in_array($a['type'] ?? '', ['keyword_bid', 'target_bid', 'campaign_name'], true);
+if ($inline && in_array($log['status'] ?? '', ['executed', 'undone'], true) && isset($log['value'])) $a['old_value'] = $log['value'];
+
+if ($op === 'execute') {
+    if (!$inline && ($log['status'] ?? '') === 'executed') fail('Bereits ausgeführt');
+    $v = validate($a, $in['value'] ?? $a['new_value']);
+    if ($inline && same($v, $a['old_value'])) fail($a['type'] === 'campaign_name' ? 'Name unverändert' : 'Gebot unverändert');
+    [$cur, $obj] = ads_current($a);
+    if (!same($cur, $a['old_value'])) {
+        log_write($id, ['status' => 'drift', 'message' => 'Aktueller Wert bei Amazon (' . $cur . ') weicht vom erwarteten (' . $a['old_value'] . ') ab – nichts geändert']);
+        fail('Aktueller Wert bei Amazon ist ' . $cur . ' statt ' . $a['old_value'] . ' – nichts geändert. Bitte den nächsten Tagesreport abwarten.', 409);
+    }
+    apply_value($a, $v, $obj);
+    [$after] = ads_current($a);
+    out(['ok' => true, 'entry' => log_write($id, ['status' => 'executed', 'value' => $v, 'previous' => $cur, 'confirmed' => $after, 'message' => 'ausgeführt: ' . $cur . ' → ' . $after])]);
+}
+
+if ($op === 'undo') {
+    if (($log['status'] ?? '') !== 'executed') fail('Nur ausgeführte Aktionen können zurückgenommen werden');
+    $h = (int)date('G'); if ($a['type'] !== 'campaign_name' && ($h < HOUR_FROM || $h >= HOUR_TO)) fail('Rücknahme nur zwischen 06:00 und 22:00 Uhr');
+    [$cur, $obj] = ads_current($a);
+    if (!same($cur, $log['value'])) fail('Wert wurde inzwischen anderweitig geändert (' . $cur . ') – keine Rücknahme', 409);
+    apply_value($a, $log['previous'], $obj);
+    [$after] = ads_current($a);
+    out(['ok' => true, 'entry' => log_write($id, ['status' => 'undone', 'value' => $after, 'message' => 'zurückgenommen: ' . $cur . ' → ' . $after])]);
+}
+fail('Unbekannte Aktion');
