@@ -1,4 +1,4 @@
-"""Sitzungen, Buy Box und Einheiten je SKU und Tag aus der Amazon Selling-Partner-API (Sales & Traffic Report).
+"""Sitzungen, Buy Box, Einheiten und Umsatz je SKU und Tag (plus Summen je Artikel über alle Varianten) aus der Amazon Selling-Partner-API (Sales & Traffic Report).
 
 Ersetzt das Auslesen des Seller-Central-Geschäftsberichts im Browser.
 Pro Tag wird ein Bericht GET_SALES_AND_TRAFFIC_REPORT (asinGranularity SKU) angefordert, alle parallel.
@@ -50,6 +50,11 @@ def req(tok, method, path, body=None):
                 time.sleep(30 * (attempt + 1))
                 continue
             raise RuntimeError(f'SP-API {method} {path.split("?")[0]}: {e.code} {e.read()[:300]!r}')
+        except (urllib.error.URLError, ConnectionError, TimeoutError) as e:
+            if attempt < 5:
+                time.sleep(10 * (attempt + 1))  # Netzwerk kurz weg → erneut versuchen
+                continue
+            raise
 
 
 def main():
@@ -57,13 +62,21 @@ def main():
     conf = json.load(open(os.path.join(HERE, 'config.json')))
     prods = conf['products'] if isinstance(conf, dict) else conf
     skus = {p['sku']: p['key'] for p in prods if p.get('sku')}
+    asin_key = {}
+    for p in prods:
+        for a in [p.get('asin')] + list(p.get('variant_asins') or []):
+            if a:
+                asin_key[a] = p['key']
     y = datetime.date.today() - datetime.timedelta(days=1)
     days = [(y - datetime.timedelta(days=i)).isoformat() for i in range(days_n - 1, -1, -1)]
 
     cache_p = os.path.join(HERE, 'data', 'sp_sessions_cache.json')
     cache = json.load(open(cache_p)) if os.path.exists(cache_p) else {}
+    if cache.get('v') != 2:
+        cache = {'v': 2, 'days': {}}
+    cdays = cache['days']
     fresh = set(days[-3:])  # die letzten 3 Tage immer neu holen (Amazon trägt nach)
-    todo = [d for d in days if d not in cache or d in fresh]
+    todo = [d for d in days if d not in cdays or d in fresh]
 
     c = cfg()
     tok = token(c)
@@ -95,17 +108,22 @@ def main():
         if meta.get('compressionAlgorithm') == 'GZIP':
             raw = gzip.decompress(raw)
         for row in json.loads(raw).get('salesAndTrafficByAsin', []):
-            sku = row.get('sku')
-            if sku not in skus:
+            sku, asin = row.get('sku'), row.get('childAsin')
+            if sku not in skus and asin not in asin_key:
                 continue
             t, s = row.get('trafficByAsin', {}), row.get('salesByAsin', {})
-            out[d][sku] = {'sessions': t.get('sessions', 0), 'buybox': t.get('buyBoxPercentage'),
-                           'units': s.get('unitsOrdered', 0)}
+            prev = out[d].get(sku)
+            v = {'asin': asin, 'sessions': t.get('sessions', 0), 'buybox': t.get('buyBoxPercentage'),
+                 'units': s.get('unitsOrdered', 0), 'sales': (s.get('orderedProductSales') or {}).get('amount', 0)}
+            if prev:  # gleiche SKU mehrfach (sollte nicht vorkommen) → addieren
+                for k in ('sessions', 'units', 'sales'):
+                    v[k] += prev[k]
+            out[d][sku] = v
     for d in docs:
-        cache[d] = out[d]
-    cache = {d: v for d, v in cache.items() if d >= days[0]}
+        cdays[d] = out[d]
+    cache['days'] = cdays = {d: v for d, v in cdays.items() if d >= days[0]}
     json.dump(cache, open(cache_p, 'w'), ensure_ascii=False)
-    have = set(cache)
+    have = set(cdays)
 
     res = {'fetched': datetime.datetime.now().strftime('%Y-%m-%d %H:%M'), 'days': days,
            'missing_days': sorted(set(days) - have), 'skus': {}, 'products': {}}
@@ -114,7 +132,7 @@ def main():
         for d in days:
             if d not in have:
                 continue
-            v = dict(cache[d].get(sku, {'sessions': 0, 'buybox': None, 'units': 0}))
+            v = dict(cdays[d].get(sku, {'sessions': 0, 'buybox': None, 'units': 0, 'sales': 0}))
             if d == days[-1] and not v['sessions']:
                 v['sessions'] = None  # letzter Tag oft noch ohne Sitzungen
             v['cvr'] = round(v['units'] / v['sessions'] * 100, 1) if v['sessions'] else None
@@ -125,14 +143,24 @@ def main():
             se = sum(per[d]['sessions'] for d in ds if d in per and per[d]['sessions'])
             un = sum(per[d]['units'] for d in ds if d in per and per[d]['sessions'])
             return round(un / se * 100, 1) if se else None
-        res['products'][key] = {'sku': sku, 'cvr_14d': cvr(days), 'cvr_prev': cvr(days[:7])}
+        # alle Varianten des Artikels (wie Scale Insights get_sales_data mit parent_asin)
+        allv = {d: [v for v in cdays[d].values() if asin_key.get(v.get('asin')) == key] for d in days if d in have}
+        daily = [{'date': d, 'sessions': per[d]['sessions'], 'cvr': per[d]['cvr'],
+                  'units': sum(v['units'] for v in allv[d]), 'sales': round(sum(v['sales'] for v in allv[d]), 2)}
+                 for d in days if d in have]
+        last7, prev7 = days[-7:], days[-14:-7]
+        tot = lambda ds, f: round(sum(x[f] for x in daily if x['date'] in ds), 2)
+        res['products'][key] = {'sku': sku, 'cvr_14d': cvr(days), 'cvr_prev': cvr(days[:7]), 'daily': daily,
+                                'units_7d': tot(last7, 'units'), 'units_prev_7d': tot(prev7, 'units'),
+                                'sales_7d': tot(last7, 'sales')}
 
     os.makedirs(os.path.join(HERE, 'tmp'), exist_ok=True)
     json.dump(res, open(os.path.join(HERE, 'tmp', 'sessions.json'), 'w'), ensure_ascii=False, indent=1)
     print(f'tmp/sessions.json: {len(have & set(days))}/{len(days)} Tage ({len(docs)} neu abgerufen), {len(skus)} SKUs'
           + (f' – fehlend: {", ".join(res["missing_days"])}' if res['missing_days'] else ''))
     for key, v in res['products'].items():
-        print(f'  {key:12} {v["sku"]:10} CVR 14T {v["cvr_14d"]} %  (erste 7 T. {v["cvr_prev"]} %)')
+        print(f'  {key:12} {v["sku"]:10} CVR 14T {v["cvr_14d"]} %  (erste 7 T. {v["cvr_prev"]} %)  '
+              f'Einheiten 7T {v["units_7d"]} (Vorwoche {v["units_prev_7d"]}), Umsatz 7T {v["sales_7d"]} €')
 
 
 if __name__ == '__main__':

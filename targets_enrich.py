@@ -59,8 +59,15 @@ def lst(c, tok, path, media, key, body):
         h_req = urllib.request.Request('https://advertising-api-eu.amazon.com' + path, data=json.dumps(b).encode(), method='POST',
                                        headers={'Authorization': 'Bearer ' + tok, 'Amazon-Advertising-API-ClientId': c['client_id'],
                                                 'Amazon-Advertising-API-Scope': str(c['profile_id']), 'Content-Type': M[media], 'Accept': M[media]})
-        with urllib.request.urlopen(h_req, timeout=60) as r:
-            j = json.load(r)
+        for attempt in range(6):
+            try:
+                with urllib.request.urlopen(h_req, timeout=60) as r:
+                    j = json.load(r)
+                break
+            except (urllib.error.URLError, ConnectionError, TimeoutError) as e:
+                if isinstance(e, urllib.error.HTTPError) and e.code not in (429, 500, 502, 503) or attempt == 5:
+                    raise
+                time.sleep(15 * (attempt + 1))
         out += j.get(key, []); nxt = j.get('nextToken')
         if not nxt:
             return out

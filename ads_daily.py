@@ -8,7 +8,7 @@ Zugangsdaten kommen aus ../AmazonCampaignTool/all-inkl-cron/config.php (wird per
 nichts davon wird ausgegeben oder gespeichert). Aufruf: python3 ads_daily.py [tage=15]  |  python3 ads_daily.py --month [YYYY-MM]  (Vormonat → data/ads_month.json)
 Hinweis: nur Sponsored Products; Werbe-Bestellungen nach Amazon-Zuordnung (7 Tage nach Klick).
 """
-import datetime, gzip, json, os, subprocess, sys, time, urllib.parse, urllib.request
+import datetime, gzip, json, os, subprocess, sys, time, urllib.error, urllib.parse, urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CFG_PHP = os.path.join(HERE, '..', 'AmazonCampaignTool', 'all-inkl-cron', 'config.php')
@@ -40,9 +40,21 @@ def token(c):
 def req(c, tok, method, path, body=None, ctype='application/json'):
     h = {'Authorization': 'Bearer ' + tok, 'Amazon-Advertising-API-ClientId': c['client_id'],
          'Amazon-Advertising-API-Scope': str(c['profile_id']), 'Content-Type': ctype}
-    r = urllib.request.Request(API + path, data=json.dumps(body).encode() if body is not None else None, headers=h, method=method)
-    with urllib.request.urlopen(r, timeout=60) as resp:
-        return json.load(resp)
+    for attempt in range(6):
+        r = urllib.request.Request(API + path, data=json.dumps(body).encode() if body is not None else None, headers=h, method=method)
+        try:
+            with urllib.request.urlopen(r, timeout=60) as resp:
+                return json.load(resp)
+        except urllib.error.HTTPError as e:
+            if e.code in (429, 500, 502, 503) and attempt < 5:
+                time.sleep(15 * (attempt + 1))
+                continue
+            raise
+        except (urllib.error.URLError, ConnectionError, TimeoutError):
+            if attempt < 5:
+                time.sleep(15 * (attempt + 1))  # Netzwerk kurz weg → erneut versuchen
+                continue
+            raise
 
 
 def main():
