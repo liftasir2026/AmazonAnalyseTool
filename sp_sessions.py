@@ -115,6 +115,8 @@ def main():
             if d not in have:
                 continue
             v = dict(cache[d].get(sku, {'sessions': 0, 'buybox': None, 'units': 0}))
+            if d == days[-1] and not v['sessions']:
+                v['sessions'] = None  # letzter Tag oft noch ohne Sitzungen
             v['cvr'] = round(v['units'] / v['sessions'] * 100, 1) if v['sessions'] else None
             per[d] = v
         res['skus'][sku] = per
