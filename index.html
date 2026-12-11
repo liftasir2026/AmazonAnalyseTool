@@ -210,7 +210,9 @@
       .chart { height: 130px; }
       #logmodal { padding: 10px 6px; }
     }
-  </style>
+  .adpos{display:inline-block;margin-left:4px;padding:0 3px;border-radius:3px;font-size:10px;font-weight:600;color:#7a5b00;background:#fff3c4;vertical-align:1px}
+.adpos.top{color:#1d6b2f;background:#dcf3e1}
+</style>
 </head>
 <body>
 <header>
@@ -627,10 +629,11 @@ function mAgg(m) {
   r.ad_cvr = r.ad_clicks ? r.ad_units / r.ad_clicks * 100 : null;
   return r;
 }
-function rankCell(v, prev) {
-  if (v == null) return '<td class="num muted">–</td>';
+function rankCell(v, prev, ad) {
+  const a = ad == null ? '' : `<span class="adpos${ad <= 5 ? ' top' : ''}" title="Anzeigenposition an diesem Tag (Index unter allen Treffern)">A${ad}</span>`;
+  if (v == null) return `<td class="num muted">–${a}</td>`;
   let cls = ''; if (prev != null) cls = v < prev ? 'green' : v > prev ? 'red' : '';
-  return `<td class="num ${cls}">${v}</td>`;
+  return `<td class="num ${cls}">${v}${a}</td>`;
 }
 
 // ---- Kalenderwochen (Mo–So), Vorwochen-Vergleich, Prognose und Zeitstrahl der Kacheln (data/history.json, kpi_history.py) ----
@@ -906,7 +909,7 @@ function render(p) {
     h += `<tr class="kwrow ${kwEnts.some(c => c.status === 'executed' && isRecent(c)) ? 'waschg' : ''}"><td><b>${esc(row.keyword)}</b>${row.variants && Object.keys(row.variants).length > 1 ? ' <span class="muted" style="font-size:11px">1er</span>' : ''}${kwEnts.some(c => c.status === 'executed' && isRecent(c)) ? '<span class="chg">geändert</span>' : ''}${logBtn('Keyword „' + row.keyword + '“', kwEnts)}</td>`;
     row.organic.forEach((v, i) => {
       let prev = null; for (let j = i - 1; j >= 0; j--) if (row.organic[j] != null) { prev = row.organic[j]; break; }
-      h += rankCell(v, prev).replace('<td class="num', i === row.organic.length - 1 ? '<td class="num today' : '<td class="num');
+      h += rankCell(v, prev, (row.ads || [])[i]).replace('<td class="num', i === row.organic.length - 1 ? '<td class="num today' : '<td class="num');
     });
     const tl = (row.campaigns || []).filter(c => c.on && c.tos_last).sort((a, b) => b.tos_last[0].localeCompare(a.tos_last[0]) || b.tos_last[1] - a.tos_last[1])[0];
     h += `<td class="num">${row.ad_today == null ? '–' : row.ad_today}${row.ad_today != null && row.ad_today <= 5 ? ' ✅' : ''}${tl ? `<div class="${tosCls(tl.tos_last[1])}" style="font-size:11px" title="höchster Top-of-Search-Anteil eurer aktiven Kampagnen am ${dShort(tl.tos_last[0])}">TOS ${fmtPct(tl.tos_last[1])}</div>` : ''}</td>`;
@@ -918,7 +921,7 @@ function render(p) {
       h += `<tr class="varrow ${seen ? '' : 'none'}"><td><span class="muted">↳</span> ${esc(l)}${seen ? '' : ' <span class="muted" style="font-size:11px">nicht auf Seite 1–2</span>'}</td>`;
       v.organic.forEach((x, i) => {
         let prev = null; for (let j = i - 1; j >= 0; j--) if (v.organic[j] != null) { prev = v.organic[j]; break; }
-        h += rankCell(x, prev).replace('<td class="num', i === v.organic.length - 1 ? '<td class="num today' : '<td class="num');
+        h += rankCell(x, prev, (v.ad || [])[i]).replace('<td class="num', i === v.organic.length - 1 ? '<td class="num today' : '<td class="num');
       });
       const at = v.ad[v.ad.length - 1];
       h += `<td class="num">${at == null ? '<span class="muted">–</span>' : at + (at <= 5 ? ' ✅' : '')}</td><td class="mk" colspan="5"></td></tr>`;

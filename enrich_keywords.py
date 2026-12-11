@@ -50,6 +50,7 @@ def num(v):
 ap = argparse.ArgumentParser()
 ap.add_argument('--sqp', nargs='+', default=[])
 ap.add_argument('--kw', nargs='+', default=[])
+ap.add_argument('--ads', help='tmp/ads_perf.json (Amazon Ads API) statt --kw von Scale Insights')
 ap.add_argument('--target', default=os.path.join(HERE, 'data', 'latest.json'))
 a = ap.parse_args()
 
@@ -72,6 +73,13 @@ for f in a.kw:
         m = op.get('metrics', {})
         if m.get('KeywordId'):
             perf[str(m['KeywordId'])] = m
+if a.ads:
+    for pk in json.load(open(a.ads))['products'].values():
+        for r in pk['targets']:
+            if r['kind'] != 'keyword':
+                continue
+            p7 = r['p']['7']
+            perf[r['id']] = {'CPC': p7['cpc'], 'Clicks': p7['clicks'], 'Orders': p7['orders'], 'Spend': p7['cost'], 'ACOS': p7['acos']}
 
 import difflib, sys, urllib.request
 sys.path.insert(0, HERE)
