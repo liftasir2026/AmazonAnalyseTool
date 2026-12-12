@@ -224,6 +224,9 @@ for p in data['products']:
     main = c['asin']
     main_sp_ags = {ag for ag, s in sp_pads.items() if main in s}
     main_sb_ags = {ag for ag, g in sb_ag.items() if main in g['asins']}
+    # SQP über alle Varianten (sp_sqp.py) → Werbekäufe aller Varianten abziehen
+    all_sp_ags = {ag for ag, s in sp_pads.items() if s & set(variants)}
+    all_sb_ags = {ag for ag, g in sb_ag.items() if set(g['asins']) & set(variants)}
     for row in p['ranks'].get('rows', []):
         kw = row['keyword'].strip().lower()
         # --- 1. SB-Zeilen
@@ -268,10 +271,11 @@ for p in data['products']:
         s, e = mk['period'].split('–')
         adp = None
         if res.get('spst') is not None and (s, e) == sqp_per:
+            spa, sba = (all_sp_ags, all_sb_ags) if mk.get('all_variants') else (main_sp_ags, main_sb_ags)
             adp = sum(num(x.get('purchasesSameSku7d')) for x in res['spst']
-                      if str(x.get('searchTerm', '')).strip().lower() == kw and str(x.get('adGroupId')) in main_sp_ags)
+                      if str(x.get('searchTerm', '')).strip().lower() == kw and str(x.get('adGroupId')) in spa)
             adp += sum(num(x.get('purchases')) for x in (res.get('sbst') or [])
-                       if str(x.get('searchTerm', '')).strip().lower() == kw and str(x.get('adGroupId')) in main_sb_ags)
+                       if str(x.get('searchTerm', '')).strip().lower() == kw and str(x.get('adGroupId')) in sba)
         ranks = rank_history(kw, s, e)
         our = num(mk['our_purchases'])
         if adp is not None:

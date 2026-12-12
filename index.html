@@ -913,7 +913,7 @@ function render(p) {
     });
     const tl = (row.campaigns || []).filter(c => c.on && c.tos_last).sort((a, b) => b.tos_last[0].localeCompare(a.tos_last[0]) || b.tos_last[1] - a.tos_last[1])[0];
     h += `<td class="num">${row.ad_today == null ? '–' : row.ad_today}${row.ad_today != null && row.ad_today <= 5 ? ' ✅' : ''}${tl ? `<div class="${tosCls(tl.tos_last[1])}" style="font-size:11px" title="höchster Top-of-Search-Anteil eurer aktiven Kampagnen am ${dShort(tl.tos_last[0])}">TOS ${fmtPct(tl.tos_last[1])}</div>` : ''}</td>`;
-    h += m ? `<td class="num mk">${fmtInt(m.searches)}</td><td class="num mk">${fmtInt(m.purchases)}</td><td class="num mk">${fmtPct(m.cvr)}</td><td class="num mk">${fmtInt(m.our_purchases)} <span class="muted">(${fmtPct(m.purchase_share)})</span>${orgHtml(m)}</td><td class="num mk ${m.our_cvr != null && m.cvr != null ? (m.our_cvr >= m.cvr ? 'green' : 'red') : ''}">${fmtPct(m.our_cvr)}</td></tr>`
+    h += m ? `<td class="num mk">${fmtInt(m.searches)}</td><td class="num mk">${fmtInt(m.purchases)}</td><td class="num mk">${fmtPct(m.cvr)}</td><td class="num mk" title="${m.by_variant ? 'Alle Varianten: ' + Object.entries(m.by_variant).map(([k, v]) => k + ' ' + v.purchases + ' Käufe / ' + v.clicks + ' Klicks').join(' · ') : 'nur Haupt-ASIN (1er)'}">${fmtInt(m.our_purchases)} <span class="muted">(${fmtPct(m.purchase_share)})</span>${orgHtml(m)}</td><td class="num mk ${m.our_cvr != null && m.cvr != null ? (m.our_cvr >= m.cvr ? 'green' : 'red') : ''}">${fmtPct(m.our_cvr)}</td></tr>`
       : `<td class="num mk muted" colspan="5">keine Marktdaten</td></tr>`;
     const vs = row.variants || {};
     Object.entries(vs).filter(([l]) => l !== '1er').forEach(([l, v]) => {

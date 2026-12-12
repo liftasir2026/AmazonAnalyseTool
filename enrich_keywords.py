@@ -49,6 +49,7 @@ def num(v):
 
 ap = argparse.ArgumentParser()
 ap.add_argument('--sqp', nargs='+', default=[])
+ap.add_argument('--sqp-api', default=None, help='tmp/sqp.json aus sp_sqp.py (alle Varianten, ersetzt --sqp)')
 ap.add_argument('--kw', nargs='+', default=[])
 ap.add_argument('--ads', help='tmp/ads_perf.json (Amazon Ads API) statt --kw von Scale Insights')
 ap.add_argument('--target', default=os.path.join(HERE, 'data', 'latest.json'))
@@ -59,6 +60,10 @@ data = json.load(open(a.target))
 
 # --- SQP: (asin, query) → Marktwerte
 sqp, sqp_period = {}, None
+sqp_api, sqp_api_period = {}, None
+if a.sqp_api and os.path.exists(a.sqp_api):
+    _o = json.load(open(a.sqp_api))
+    sqp_api, sqp_api_period = _o.get('products', {}), _o.get('period')
 for f in a.sqp:
     o = load_si(f)
     sqp_period = sqp_period or f"{o.get('StartDate')}–{o.get('Meta', {}).get('data_through') or o.get('EndDate')}"
@@ -144,8 +149,15 @@ for p in data['products']:
     n = 0
     for row in p['ranks'].get('rows', []):
         kw = row['keyword'].strip().lower()
-        q = sqp.get((c['asin'], kw))
-        if q:
+        g = sqp_api.get(p['key'], {}).get(kw)
+        q = None if g is not None else sqp.get((c['asin'], kw))
+        if g:
+            row['market'] = {'period': sqp_api_period, 'searches': g['searches'], 'clicks': g['clicks'],
+                             'purchases': g['purchases'], 'cvr': g['cvr'], 'our_clicks': g['our_clicks'],
+                             'our_purchases': g['our_purchases'], 'purchase_share': g['purchase_share'],
+                             'our_cvr': g['our_cvr'], 'click_share': g['click_share'],
+                             'by_variant': g['by_variant'], 'all_variants': True}
+        elif q:
             row['market'] = {'period': sqp_period, 'searches': q.get('QueryVolume'), 'clicks': q.get('TotalClicks'),
                              'purchases': q.get('TotalPurchase'), 'cvr': q.get('MarketCVR'),
                              'our_purchases': q.get('AsinPurchase'), 'purchase_share': q.get('ConversionShare'),
