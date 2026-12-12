@@ -65,6 +65,41 @@ def ads_today(day):
     return out
 
 
+def sb_today(day):
+    """Sponsored Brands/Video-Kosten von heute je Artikel. Kampagne→Artikel aus data/sb_daily.json (Morgenlauf)."""
+    mp = json.load(open(os.path.join(HERE, 'data', 'sb_daily.json'))).get('campaigns', {})
+    c = ads_daily.cfg(); tok = ads_daily.token(c)
+    body = {'name': f'profit-check-sb-{day}-{int(time.time())}', 'startDate': day, 'endDate': day,
+            'configuration': {'adProduct': 'SPONSORED_BRANDS', 'groupBy': ['campaign'], 'reportTypeId': 'sbCampaigns',
+                              'timeUnit': 'SUMMARY', 'format': 'GZIP_JSON',
+                              'columns': ['campaignId', 'clicks', 'cost', 'purchases', 'sales']}}
+    rid = ads_daily.req(c, tok, 'POST', '/reporting/reports', body, 'application/vnd.createasyncreportrequest.v3+json')['reportId']
+    t0 = time.time()
+    while True:
+        if time.time() - t0 > 50 * 60:
+            raise RuntimeError('SB-Bericht nicht rechtzeitig fertig')
+        try:
+            st = ads_daily.req(c, tok, 'GET', f'/reporting/reports/{rid}')
+        except Exception:
+            tok = ads_daily.token(c); time.sleep(20); continue
+        if st['status'] == 'COMPLETED':
+            break
+        if st['status'] == 'FAILED':
+            raise RuntimeError('SB-Bericht fehlgeschlagen: ' + str(st.get('failureReason')))
+        time.sleep(20)
+    with urllib.request.urlopen(st['url'], timeout=60) as r:
+        rows = json.loads(gzip.decompress(r.read()))
+    out, unassigned = {}, 0.0
+    for x in rows:
+        k = (mp.get(str(x.get('campaignId'))) or {}).get('key')
+        if not k:
+            unassigned += x.get('cost') or 0; continue
+        d = out.setdefault(k, {'cost': 0.0, 'clicks': 0, 'sales': 0.0})
+        d['cost'] = round(d['cost'] + (x.get('cost') or 0), 2); d['clicks'] += x.get('clicks') or 0
+        d['sales'] = round(d['sales'] + (x.get('sales') or 0), 2)
+    return out, round(unassigned, 2)
+
+
 def main():
     src = os.path.join(HERE, 'tmp', 'sellerboard_today.json')
     sb = json.load(open(src))
@@ -76,6 +111,12 @@ def main():
             ads = ads_today(day)
         except Exception as e:  # Sellerboard-Werte trotzdem zeigen
             ads_err = str(e)
+    sbt, sb_unassigned, sb_err = {}, 0.0, None
+    if ads is not None:
+        try:
+            sbt, sb_unassigned = sb_today(day)
+        except Exception as e:
+            sb_err = str(e)
     conf = json.load(open(os.path.join(HERE, 'config.json')))
     latest = json.load(open(os.path.join(HERE, 'data', 'latest.json')))
     lp = {p['key']: p for p in latest['products']}
@@ -98,6 +139,22 @@ def main():
             return m
 
         m = calc([a for a, _ in variants])
+        # Sponsored Brands/Video gehören zum Artikel, nicht zu einer Variante → nur in der Artikelsumme
+        sbx = sbt.get(pc['key'])
+        if sbx and m.get('ads_amazon') is not None:
+            m['ads_sb'] = -sbx['cost']
+            m['ads_sp'] = m['ads_amazon']
+            m['ads_amazon'] = round(m['ads_amazon'] - sbx['cost'], 2)
+            m['net'] = round(m['net'] - sbx['cost'], 2)
+            if m.get('sales'):
+                m['margin'] = round(m['net'] / m['sales'] * 100, 1)
+                m['tacos'] = round(abs(m['ads_amazon']) / m['sales'] * 100, 1)
+            if m.get('units'):
+                m['net_per_unit'] = round(m['net'] / m['units'], 2)
+            if m.get('ad_sales') is not None:
+                m['ad_sales'] = round(m['ad_sales'] + sbx['sales'], 2)
+            if m.get('ad_clicks') is not None:
+                m['ad_clicks'] += sbx['clicks']
         m['variants'] = [dict(calc([a]), asin=a, label=l) for a, l in variants]
         # Woche: Mo…gestern aus dem Morgenlauf + heute
         p = lp.get(pc['key']) or {}
@@ -123,11 +180,11 @@ def main():
         m['week'] = week
         res[pc['key']] = m
     out = {'generated': datetime.datetime.now().strftime('%d.%m.%Y %H:%M'), 'date': day,
-           'ads_source': 'Amazon Ads API' if ads is not None else 'Sellerboard', 'ads_error': ads_err, 'products': res}
+           'ads_source': ('Amazon Ads API (SP + SB)' if not sb_err else 'Amazon Ads API (nur SP)') if ads is not None else 'Sellerboard', 'ads_error': ads_err or sb_err, 'sb_unassigned': sb_unassigned, 'products': res}
     json.dump(out, open(os.path.join(HERE, 'data', 'today.json'), 'w'), ensure_ascii=False, indent=1)
     for k, m in res.items():
         wk = m['week'] or {}
-        print(f"{k}: Umsatz {m['sales']} € · Einheiten {m['units']} · Werbung Amazon {m['ads_amazon']} € (Sellerboard {m['ads_sellerboard']} €) · Gewinn {m['net']} € · Woche Gewinn {wk.get('net')} € → Prognose Gewinn bis So {wk.get('fc_net')} €")
+        print(f"{k}: Umsatz {m['sales']} € · Einheiten {m['units']} · Werbung Amazon {m['ads_amazon']} € (davon SB {m.get('ads_sb', 0)} €) (Sellerboard {m['ads_sellerboard']} €) · Gewinn {m['net']} € · Woche Gewinn {wk.get('net')} € → Prognose Gewinn bis So {wk.get('fc_net')} €")
     if ads_err:
         print('Werbekosten aus Sellerboard, Ads-API-Fehler:', ads_err)
     print('ok')

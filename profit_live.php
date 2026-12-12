@@ -75,6 +75,35 @@ function report_create(string $day): string {
     if ($code === 425 && preg_match('/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/', $b, $m)) return $m[0];
     throw new RuntimeException('Werbe-Report konnte nicht angefordert werden (' . $code . ')');
 }
+function sb_report_create(string $day): string {
+    $body = ['name' => 'profit-live-sb-' . $day . '-' . time(), 'startDate' => $day, 'endDate' => $day,
+        'configuration' => ['adProduct' => 'SPONSORED_BRANDS', 'groupBy' => ['campaign'], 'reportTypeId' => 'sbCampaigns',
+            'timeUnit' => 'SUMMARY', 'format' => 'GZIP_JSON', 'columns' => ['campaignId', 'clicks', 'cost', 'purchases', 'sales']]];
+    [$code, $b] = ads_req('POST', '/reporting/reports', $body, 'application/vnd.createasyncreportrequest.v3+json');
+    if ($code < 300) return (string)(json_decode($b, true)['reportId'] ?? '');
+    if ($code === 425 && preg_match('/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/', $b, $m)) return $m[0];
+    throw new RuntimeException('SB-Werbe-Report konnte nicht angefordert werden (' . $code . ')');
+}
+/** Sponsored Brands/Video: null = noch nicht fertig, sonst [Artikel-Key => {cost, clicks, sales}]; Kampagne→Artikel aus data/sb_daily.json */
+function sb_report_fetch(string $id): ?array {
+    [$code, $b] = ads_req('GET', '/reporting/reports/' . rawurlencode($id));
+    if ($code >= 300) throw new RuntimeException('SB-Report-Status fehlgeschlagen (' . $code . ')');
+    $st = json_decode($b, true) ?: [];
+    if (($st['status'] ?? '') === 'FAILED') throw new RuntimeException('SB-Report bei Amazon fehlgeschlagen: ' . ($st['failureReason'] ?? ''));
+    if (($st['status'] ?? '') !== 'COMPLETED') return null;
+    [$c2, $gz] = http('GET', (string)$st['url'], [], null, 60);
+    $rows = $c2 === 200 ? json_decode((string)gzdecode($gz), true) : null;
+    if (!is_array($rows)) throw new RuntimeException('SB-Report konnte nicht geladen werden');
+    $mp = jread(__DIR__ . '/data/sb_daily.json')['campaigns'] ?? [];
+    $outp = [];
+    foreach ($rows as $x) {
+        $k = $mp[(string)($x['campaignId'] ?? '')]['key'] ?? null; if (!$k) continue;
+        $o = $outp[$k] ?? ['cost' => 0.0, 'clicks' => 0, 'sales' => 0.0];
+        $o['cost'] += (float)($x['cost'] ?? 0); $o['clicks'] += (int)($x['clicks'] ?? 0); $o['sales'] += (float)($x['sales'] ?? 0);
+        $outp[$k] = $o;
+    }
+    return $outp;
+}
 /** null = noch nicht fertig, sonst [asin => {cost, clicks, orders, sales}] */
 function report_fetch(string $id): ?array {
     [$code, $b] = ads_req('GET', '/reporting/reports/' . rawurlencode($id));
@@ -164,7 +193,7 @@ function metrics(array $s): array {
         'before_ads' => $r($net - $s['ads']), 'margin' => $s['sales'] ? round($net / $s['sales'] * 100, 1) : null,
         'estimated_units' => (int)($s['est_units'] ?? 0)];
 }
-function compute(string $day, array $orders, ?array $ads, array $uc, array $latest): array {
+function compute(string $day, array $orders, ?array $ads, array $uc, array $latest, ?array $sb = null): array {
     $per = [];  // asin => units, sales, promo, est_units
     foreach ($orders as $o) foreach ($o['items'] ?? [] as $it) {
         $a = $it['asin']; $u = $uc['asins'][$a] ?? null;
@@ -202,6 +231,16 @@ function compute(string $day, array $orders, ?array $ads, array $uc, array $late
         $asins = array_map(fn($v) => $v[0], $pc['asins']);
         $m = $calc($asins);
         $m['variants'] = array_map(fn($v) => array_merge($calc([$v[0]]), ['asin' => $v[0], 'label' => $v[1]]), $pc['asins']);
+        // Sponsored Brands/Video gehören zum Artikel, nicht zu einer Variante → nur in der Artikelsumme
+        if ($sb !== null && isset($sb[$key]) && $m['ads_amazon'] !== null) {
+            $c = round($sb[$key]['cost'], 2);
+            $m['ads_sp'] = $m['ads_amazon']; $m['ads_sb'] = -$c;
+            $m['ads_amazon'] = round($m['ads_amazon'] - $c, 2); $m['ads'] = $m['ads_amazon'];
+            $m['net'] = round($m['net'] - $c, 2);
+            if (!empty($m['sales'])) { $m['margin'] = round($m['net'] / $m['sales'] * 100, 1); $m['tacos'] = round(abs($m['ads_amazon']) / $m['sales'] * 100, 1); }
+            if (!empty($m['units'])) $m['net_per_unit'] = round($m['net'] / $m['units'], 2);
+            $m['ad_clicks'] += $sb[$key]['clicks']; $m['ad_sales'] = round($m['ad_sales'] + $sb[$key]['sales'], 2);
+        }
         $pf = $lp[$key]['profit'] ?? []; $w = $pf['w'] ?? null; $p14 = $pf['14'] ?? null;
         $week = null;
         if ($w && ($w['from'] ?? '') === $mon) { $wn = (float)$w['net']; $ws = (float)$w['sales']; }
@@ -231,24 +270,31 @@ function step(array $st, bool $fresh): array {
         try { $ads = report_fetch($st['report_id']); }
         catch (Throwable $e) { $st['ads_error'] = $e->getMessage(); $st['report_id'] = null; }
     }
+    $sb = $st['sb_raw'] ?? null;
+    if ($sb === null && !empty($st['sb_report_id'])) {
+        try { $sb = sb_report_fetch($st['sb_report_id']); }
+        catch (Throwable $e) { $st['sb_error'] = $e->getMessage(); $st['sb_report_id'] = null; }
+    }
     $age = (time() - (int)$st['started_ts']) / 60;
+    if ($sb === null && !empty($st['sb_report_id']) && $age > REPORT_MAX_MIN) { $st['sb_error'] = 'SB-Report nach ' . REPORT_MAX_MIN . ' Min. nicht fertig'; $st['sb_report_id'] = null; }
+    $st['sb_raw'] = $sb;
     if ($ads === null && !empty($st['report_id']) && $age > REPORT_MAX_MIN) { $st['ads_error'] = 'Werbe-Report nach ' . REPORT_MAX_MIN . ' Min. nicht fertig'; $st['report_id'] = null; }
     $st['ads_raw'] = $ads;
-    $st['status'] = ($ads === null && !empty($st['report_id'])) || $missing > 0 ? 'running' : 'done';
+    $st['status'] = ($ads === null && !empty($st['report_id'])) || ($sb === null && !empty($st['sb_report_id'])) || $missing > 0 ? 'running' : 'done';
     $st['generated'] = date('d.m.Y H:i');
     $st['date'] = $day;
-    $st['ads_source'] = $ads !== null ? 'Amazon Ads API' : 'offen';
+    $st['ads_source'] = $ads !== null ? ($sb !== null ? 'Amazon Ads API (SP + SB)' : 'Amazon Ads API (nur SP)') : 'offen';
     $st['sales_source'] = 'Amazon-Bestellungen';
     $st['orders'] = count($orders);
     $st['orders_missing'] = $missing;
     $st['errors'] = $errs;
     $st['orders_ok'] = !$errs;
     $st['unit_costs_from'] = ($uc['from'] ?? '') . '–' . ($uc['to'] ?? '');
-    $st['products'] = compute($day, $orders, $ads, $uc, $latest);
+    $st['products'] = compute($day, $orders, $ads, $uc, $latest, $sb);
     jwrite(state_dir() . '/profit_live.json', $st);
     return $st;
 }
-function public_view(array $st): array { unset($st['ads_raw'], $st['report_id']); $st['ok'] = true; return $st; }
+function public_view(array $st): array { unset($st['ads_raw'], $st['report_id'], $st['sb_raw'], $st['sb_report_id']); $st['ok'] = true; return $st; }
 
 $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 $in = $method === 'POST' ? (json_decode((string)file_get_contents('php://input'), true) ?: []) : $_GET;
@@ -268,6 +314,8 @@ try {
         $st = ['started' => date('d.m.Y H:i'), 'started_ts' => time(), 'ads_raw' => null, 'ads_error' => null, 'report_id' => null];
         try { $st['report_id'] = report_create(date('Y-m-d')); }
         catch (Throwable $e) { $st['ads_error'] = $e->getMessage(); }
+        try { $st['sb_report_id'] = sb_report_create(date('Y-m-d')); }
+        catch (Throwable $e) { $st['sb_error'] = $e->getMessage(); }
         out(public_view(step($st, true)));
     }
     if ($action === 'start' || $action === 'poll') {

@@ -809,14 +809,14 @@ function todayHtml(p, msg) {
   const btn = `<button class="td-btn" id="liveBtn" onclick="liveStart()" ${run ? 'disabled' : ''} title="Server-Lauf: Bestellungen von heute + Werbekosten direkt von Amazon, Kosten hochgerechnet mit den Sellerboard-Sätzen der letzten 14 Tage">${run ? 'Läuft seit ' + esc((LIVE.started || '').slice(-5)) + ' Uhr …' : 'Profit jetzt prüfen'}</button>`;
   const it = (l, v, s) => `<div class="td-i"><div class="td-l">${l}</div><div class="td-v">${v}</div>${s ? `<div class="td-s">${s}</div>` : ''}</div>`;
   const L = LIVE && LIVE.date === isoNow() ? LIVE : null;
-  const errs = [msg, T && T.ads_error, ...((L && L.errors) || [])].filter((x, i, a) => x && a.indexOf(x) === i);
+  const errs = [msg, T && T.ads_error, T && T.sb_error, ...((L && L.errors) || [])].filter((x, i, a) => x && a.indexOf(x) === i);
   const note = errs.length ? `<div class="td-note td-err">${errs.map(esc).join(' · ')}</div>` : '';
   if (!q) return `<div class="todaybox" id="todayBox"><div class="td-h"><span class="td-t">Heute <span class="muted2">· noch kein Profit-Check für heute</span></span>${btn}</div>${note}</div>`;
   const wk = q.week, gP = GOAL.profit7, gS = GOAL.sales, adsOpen = q.ads_amazon == null && !(q.ads_sellerboard != null && !live);
   const src = live
-    ? `Button-Lauf: Umsatz aus Amazon-Bestellungen (${fmtInt(T.orders)} Best.), Kosten hochgerechnet mit Sellerboard-Sätzen ${esc(T.unit_costs_from || '')}, Werbekosten ${T.ads_source === 'Amazon Ads API' ? 'direkt aus Amazon Ads' : run ? 'kommen noch (Amazon-Report läuft, meist 20–40 Min.)' : 'fehlen'}`
-    : `Profit-Check, Werbekosten ${T.ads_source === 'Amazon Ads API' ? 'direkt aus Amazon Ads' : (T.ads_error ? 'aus Sellerboard (Amazon-Abruf fehlgeschlagen)' : 'aus Sellerboard')}`;
-  const adTxt = q.ads_amazon != null ? `${fmtEur(-q.ads_amazon)} <span class="muted2"${q.ads_sellerboard != null ? ` title="Sellerboard meldet bisher ${fmtEur(-q.ads_sellerboard)}"` : ''}>(Amazon)</span>`
+    ? `Button-Lauf: Umsatz aus Amazon-Bestellungen (${fmtInt(T.orders)} Best.), Kosten hochgerechnet mit Sellerboard-Sätzen ${esc(T.unit_costs_from || '')}, Werbekosten ${(T.ads_source || '').startsWith('Amazon Ads API') ? 'direkt aus Amazon Ads' + ((T.ads_source || '').includes('SB') ? ' (Sponsored Products + Brands/Video)' : ' (nur Sponsored Products)') : run ? 'kommen noch (Amazon-Report läuft, meist 20–40 Min.)' : 'fehlen'}`
+    : `Profit-Check, Werbekosten ${(T.ads_source || '').startsWith('Amazon Ads API') ? 'direkt aus Amazon Ads' + ((T.ads_source || '').includes('SB') ? ' (Sponsored Products + Brands/Video)' : ' (nur Sponsored Products)') : (T.ads_error ? 'aus Sellerboard (Amazon-Abruf fehlgeschlagen)' : 'aus Sellerboard')}`;
+  const adTxt = q.ads_amazon != null ? `${fmtEur(-q.ads_amazon)} <span class="muted2"${q.ads_sellerboard != null ? ` title="${q.ads_sb != null ? 'SP ' + fmtEur(-q.ads_sp) + ' + SB/Video ' + fmtEur(-q.ads_sb) + ' · ' : ''}Sellerboard meldet bisher ${fmtEur(-q.ads_sellerboard)}"` : ''}>(Amazon)</span>`
     : adsOpen ? `<span class="muted2" style="font-size:14px">${run ? 'läuft …' : 'fehlt'}</span>` : `${fmtEur(-q.ads_sellerboard)} <span class="muted2">(Sellerboard)</span>`;
   const est = q.estimated_units ? ` · davon ${fmtInt(q.estimated_units)} ohne Preis (Ø-Preis)` : '';
   return `<div class="todaybox" id="todayBox"><div class="td-h"><span class="td-t">Heute bis ${esc(T.generated.slice(-5))} Uhr <span class="muted2">· ${wday(T.date)} ${dShort(T.date)} · ${src}</span></span>${btn}</div><div class="td-g">
