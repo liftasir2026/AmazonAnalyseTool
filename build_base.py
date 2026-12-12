@@ -60,7 +60,12 @@ def main():
                 'cvr_14d': sp.get('cvr_14d'), 'cvr_prev': sp.get('cvr_prev'),
                 'bsr_main': c.get('bsr_main') or bsr_sb, 'bsr_main_cat': c.get('bsr_main_cat'),
                 'bsr_sub': c.get('bsr_sub'), 'bsr_sub_cat': c.get('bsr_sub_cat')}
-        out[key] = {'daily': daily, 'kpis': kpis, 'stock': c.get('stock'), 'days_of_cover': c.get('days_of_cover'),
+        cover = c.get('days_of_cover')
+        if cover is None and c.get('stock') and daily:  # catalog.json lief vor sessions.json → Reichweite hier rechnen
+            u14 = sum(x['units'] for x in daily[-14:]) / max(1, len(daily[-14:]))
+            avail = (c['stock'] or {}).get('available')
+            cover = round(avail / u14) if u14 and avail is not None else None
+        out[key] = {'daily': daily, 'kpis': kpis, 'stock': c.get('stock'), 'days_of_cover': cover,
                     'ppc_source': src}
     json.dump({'products': out}, open(os.path.join(HERE, 'tmp', 'base.json'), 'w'), ensure_ascii=False, indent=1)
     for k, v in out.items():
