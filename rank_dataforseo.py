@@ -17,10 +17,13 @@ Anzeigenposition = Index (1-basiert) unter allen Produkttreffern. Tiefe 100 Tref
 """
 import base64, datetime, json, os, sys, time, urllib.request
 
-from dotenv import load_dotenv
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-load_dotenv(os.path.join(HERE, '..', 'AmazonTransactionTool', '.env'))
+try:
+    from dotenv import load_dotenv
+    load_dotenv(os.path.join(HERE, '..', 'AmazonTransactionTool', '.env'))
+except ImportError:
+    pass
 API = 'https://api.dataforseo.com/v3'
 TMP = os.path.join(HERE, 'tmp')
 LOC_CACHE = os.path.join(TMP, 'dfs_location.json')
@@ -77,10 +80,24 @@ def fetch_all(jobs, live=False):
     loc = germany()
     out = {}
     if live:
-        for tag, kw in jobs:
+        # parallel (DataForSEO erlaubt gleichzeitige Live-Abfragen); eine einzelne Live-Suche dauert oft 30–90 s
+        from concurrent.futures import ThreadPoolExecutor, as_completed
+
+        def one(tag, kw):
             d = call('POST', '/merchant/amazon/products/live/advanced', [task(kw, loc, tag)])
             t = d['tasks'][0]
-            out[tag] = ((t.get('result') or [{}])[0].get('items') or [])
+            return tag, ((t.get('result') or [{}])[0].get('items') or [])
+        t0 = time.time()
+        with ThreadPoolExecutor(max_workers=8) as ex:
+            futs = [ex.submit(one, tag, kw) for tag, kw in jobs]
+            for n, f in enumerate(as_completed(futs), 1):
+                try:
+                    tag, items = f.result()
+                    out[tag] = items
+                except Exception as e:
+                    print('  Live-Suche fehlgeschlagen:', e)
+                if n % 10 == 0 or n == len(futs):
+                    print(f'  {n}/{len(futs)} Suchen fertig ({int(time.time() - t0)} s)', flush=True)
         return out
     ids = {}
     for i in range(0, len(jobs), 100):

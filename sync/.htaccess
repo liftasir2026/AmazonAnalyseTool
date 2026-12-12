@@ -1,0 +1,5 @@
+# Von der Basic-Auth des /tools/-Verzeichnisses ausgenommen, damit die Cloud-Analyse
+# Daten abgleichen kann. sync/index.php prüft selbst den Header X-Sync-Token
+# (SHA-256 des Tokens liegt in state/sync_token.sha256, nicht im Repo).
+AuthType None
+Require all granted

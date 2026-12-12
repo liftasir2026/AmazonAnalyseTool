@@ -5,22 +5,29 @@ Zugangsdaten in diesem Ordner). Lädt index.html und alle JSON-Dateien aus data/
 hoch. Aufruf:  python3 deploy.py            (alles)
                python3 deploy.py --data     (nur data/latest.json, data/index.json
                                              und die Tagesdatei von heute)
+
+Ohne FTP-Zugangsdaten (Cloud) werden die Daten über HTTPS hochgeladen:
+sync/index.php mit Header X-Sync-Token = $ANALYSE_SYNC_TOKEN (nur data/*.json).
 """
 import datetime
 import ftplib
 import os
 import sys
-
-from dotenv import load_dotenv
+import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-load_dotenv(os.path.join(HERE, '..', 'AmazonTransactionTool', '.env'))
+try:
+    from dotenv import load_dotenv
+    load_dotenv(os.path.join(HERE, '..', 'AmazonTransactionTool', '.env'))
+except ImportError:
+    pass
+SYNC_URL = 'https://oneliqit.de/tools/amz/analyse/sync/index.php'
 
 FTP_HOST = os.getenv('FTP_HOST')
 FTP_USER = os.getenv('FTP_USER')
 FTP_PASS = os.getenv('FTP_PASS')
 # FTP_REMOTE_PATH zeigt z. B. auf …/tools/amz/transaction/dashboard.html
-AMZ_DIR = os.path.dirname(os.path.dirname(os.getenv('FTP_REMOTE_PATH')))
+AMZ_DIR = os.path.dirname(os.path.dirname(os.getenv('FTP_REMOTE_PATH') or '/x/x/x'))
 REMOTE_DIR = AMZ_DIR + '/analyse'
 
 
@@ -41,9 +48,43 @@ def put(ftp, local, remote):
     print('FTP Upload →', remote)
 
 
+def data_names(only_data, today):
+    data_dir = os.path.join(HERE, 'data')
+    for name in sorted(os.listdir(data_dir)):
+        if not name.endswith('.json'):
+            continue
+        if only_data and name not in ('latest.json', 'index.json', 'history.json', 'today.json', 'unit_costs.json', 'business_rules.json', f'{today}.json'):
+            continue
+        yield name
+
+
+def https_put(name):
+    body = open(os.path.join(HERE, 'data', name), 'rb').read()
+    rq = urllib.request.Request(f'{SYNC_URL}?f=data/{name}', data=body, method='PUT',
+                                headers={'X-Sync-Token': os.environ['ANALYSE_SYNC_TOKEN'], 'Content-Type': 'application/json'})
+    for i in range(4):
+        try:
+            with urllib.request.urlopen(rq, timeout=120) as r:
+                r.read()
+            print('HTTPS Upload → data/' + name)
+            return
+        except Exception as e:
+            if i == 3:
+                raise
+            print('  Wiederholung', name, e)
+
+
 def main():
     only_data = '--data' in sys.argv
     today = datetime.date.today().isoformat()
+    if not FTP_HOST:
+        if not os.getenv('ANALYSE_SYNC_TOKEN'):
+            sys.exit('Weder FTP-Zugangsdaten noch ANALYSE_SYNC_TOKEN vorhanden.')
+        if not only_data:
+            print('Hinweis: ohne FTP werden nur die Daten hochgeladen (index.html/PHP nur vom Mac).')
+        for name in data_names(only_data, today):
+            https_put(name)
+        return
     with ftplib.FTP(FTP_HOST) as ftp:
         ftp.login(FTP_USER, FTP_PASS)
         ftp.set_pasv(True)
@@ -59,15 +100,14 @@ def main():
             ensure_dir(ftp, REMOTE_DIR + '/cron')
             for name in ('.htaccess', 'nightrule.php', 'nightrule_config.json'):
                 put(ftp, os.path.join(HERE, 'cron', name), REMOTE_DIR + '/cron/' + name)
+            # HTTPS-Datenabgleich für die Cloud-Analyse
+            ensure_dir(ftp, REMOTE_DIR + '/sync')
+            for name in ('.htaccess', 'index.php'):
+                put(ftp, os.path.join(HERE, 'sync', name), REMOTE_DIR + '/sync/' + name)
             ftp.cwd(REMOTE_DIR)
         ensure_dir(ftp, REMOTE_DIR + '/data')
-        data_dir = os.path.join(HERE, 'data')
-        for name in sorted(os.listdir(data_dir)):
-            if not name.endswith('.json'):
-                continue
-            if only_data and name not in ('latest.json', 'index.json', 'history.json', 'today.json', 'unit_costs.json', 'business_rules.json', f'{today}.json'):
-                continue
-            put(ftp, os.path.join(data_dir, name), REMOTE_DIR + '/data/' + name)
+        for name in data_names(only_data, today):
+            put(ftp, os.path.join(HERE, 'data', name), REMOTE_DIR + '/data/' + name)
 
 
 if __name__ == '__main__':
