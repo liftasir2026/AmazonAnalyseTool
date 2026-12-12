@@ -127,7 +127,7 @@ def main():
     json.dump(out, open(os.path.join(HERE, 'data', 'today.json'), 'w'), ensure_ascii=False, indent=1)
     for k, m in res.items():
         wk = m['week'] or {}
-        print(f"{k}: Umsatz {m['sales']} € · Einheiten {m['units']} · Werbung Amazon {m['ads_amazon']} € (Sellerboard {m['ads_sellerboard']} €) · Gewinn {m['net']} € · Woche {wk.get('net')} € → Prognose {wk.get('fc_net')} €")
+        print(f"{k}: Umsatz {m['sales']} € · Einheiten {m['units']} · Werbung Amazon {m['ads_amazon']} € (Sellerboard {m['ads_sellerboard']} €) · Gewinn {m['net']} € · Woche Gewinn {wk.get('net')} € → Prognose Gewinn bis So {wk.get('fc_net')} €")
     if ads_err:
         print('Werbekosten aus Sellerboard, Ads-API-Fehler:', ads_err)
     print('ok')
