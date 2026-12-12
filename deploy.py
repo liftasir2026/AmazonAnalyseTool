@@ -53,7 +53,9 @@ def data_names(only_data, today):
     for name in sorted(os.listdir(data_dir)):
         if not name.endswith('.json'):
             continue
-        if only_data and name not in ('latest.json', 'index.json', 'history.json', 'today.json', 'unit_costs.json', 'business_rules.json', f'{today}.json'):
+        if only_data and name not in ('latest.json', 'index.json', 'history.json', 'today.json', 'unit_costs.json', 'business_rules.json', f'{today}.json',
+                                         # Zwischenspeicher, damit der Cloud-Lauf sie per sync_down.py wiederbekommt
+                                         'sp_sessions_cache.json', 'ads_daily.json', 'sb_daily.json', 'ads_month.json', 'asin_titles.json', 'month.json'):
             continue
         yield name
 
