@@ -126,19 +126,31 @@ def fetch_all(jobs, live=False):
 
 
 def positions(items, asins):
-    """→ org {label: Position}, ad {label: Index}, Wettbewerber"""
+    """→ org {label: Position}, ad {label: Position}, Wettbewerber.
+    Organisch und Anzeige werden getrennt gezählt. Organisch zählen nur Produkte im normalen Ergebnisraster:
+    Amazon schiebt auf manchen Seitenversionen Karussells ein (z. B. „Top bewertet“), deren Produkte DataForSEO
+    als amazon_serp liefert – die würden uns sonst um ~5 Plätze nach hinten schieben. Erkennbar am xpath:
+    Rasterprodukte hängen direkt am Ergebnis-Container, Karussell-Produkte tiefer verschachtelt."""
     prods = sorted([x for x in items if x.get('type') in ('amazon_serp', 'amazon_paid')], key=lambda x: x.get('rank_absolute') or 0)
+    parent = lambda x: (x.get('xpath') or '').rsplit('/', 1)[0]
+    from collections import Counter
+    pc = Counter(parent(x) for x in prods if x['type'] == 'amazon_serp' and x.get('xpath'))
+    grid = pc.most_common(1)[0][0] if pc else None
     org, ad, comp_o, comp_a = {}, {}, [], []
-    n_org = 0
-    for idx, x in enumerate(prods, 1):
+    n_org = n_ad = 0
+    for x in prods:
         a = x.get('data_asin')
         paid = x['type'] == 'amazon_paid'
-        if not paid:
+        if not paid and grid and x.get('xpath') and parent(x) != grid:
+            continue  # Karussell/Block, kein regulärer organischer Treffer
+        if paid:
+            n_ad += 1
+        else:
             n_org += 1
         lab = asins.get(a)
         if lab:
             if paid:
-                ad.setdefault(lab, idx)
+                ad.setdefault(lab, n_ad)
             else:
                 org.setdefault(lab, n_org)
         c = {'asin': a, 'title': x.get('title'), 'price': x.get('price_from'), 'rating': (x.get('rating') or {}).get('value'),
