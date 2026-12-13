@@ -20,12 +20,12 @@ ini_set('serialize_precision', '-1');
 ini_set('display_errors', '0');
 
 const API_BASE = 'https://advertising-api-eu.amazon.com';
-const ALLOWED_TYPES = ['keyword_bid', 'target_bid', 'keyword_state', 'target_state', 'placement_tos', 'create_exact', 'campaign_name'];
+const ALLOWED_TYPES = ['sb_keyword_bid', 'keyword_bid', 'target_bid', 'keyword_state', 'target_state', 'placement_tos', 'create_exact', 'campaign_name'];
 const BID_MIN = 0.10;
 const BID_MAX = 3.00;
 const MAX_BID_CHANGE = 0.30;   // ±30 % pro Aktion
 const TOS_MAX = 200;           // Top-of-Search-Aufschlag in %
-const HOUR_FROM = 6;           // Ausführung nur 06:00–21:59 (Nachtregel in Scale Insights)
+const HOUR_FROM = 6;           // Ausführung nur 06:00–21:59 (Nachtregel)
 const HOUR_TO = 22;
 
 function out(array $data, int $code = 200): void { http_response_code($code); echo json_encode($data, JSON_UNESCAPED_UNICODE); exit; }
@@ -123,9 +123,30 @@ function ads(string $method, string $path, string $media, array $body): array {
 
 const MEDIA = ['keyword' => 'application/vnd.spKeyword.v3+json', 'target' => 'application/vnd.spTargetingClause.v3+json', 'campaign' => 'application/vnd.spCampaign.v3+json'];
 
+/** Sponsored Brands: Keywords laufen über die ältere v3-Schnittstelle (GET/PUT /sb/keywords). */
+function sb_kw_call(string $method, string $path, ?array $body, string $accept): array {
+    $c = cfg();
+    $ch = curl_init(API_BASE . $path);
+    $h = ['Authorization: Bearer ' . token($c), 'Amazon-Advertising-API-ClientId: ' . $c['client_id'],
+          'Amazon-Advertising-API-Scope: ' . $c['profile_id'], 'Accept: ' . $accept];
+    $opt = [CURLOPT_CUSTOMREQUEST => $method, CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 30];
+    if ($body !== null) { $opt[CURLOPT_POSTFIELDS] = json_encode($body); $h[] = 'Content-Type: application/json'; }
+    $opt[CURLOPT_HTTPHEADER] = $h;
+    curl_setopt_array($ch, $opt);
+    $resp = (string)curl_exec($ch); $code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    if ($code >= 300) fail('Amazon-API-Fehler ' . $code . ': ' . substr($resp, 0, 300), 502);
+    $d = json_decode($resp, true);
+    return is_array($d) ? $d : [];
+}
+
 /** Liest den aktuellen Wert (Gebot, Status oder TOS-%) und das Rohobjekt. */
 function ads_current(array $a): array {
     $t = $a['type']; $id = (string)$a['entity_id'];
+    if ($t === 'sb_keyword_bid') {
+        $o = sb_kw_call('GET', '/sb/keywords/' . rawurlencode($id), null, 'application/vnd.sbkeyword.v3+json');
+        if (empty($o['keywordId'])) fail('Objekt bei Amazon nicht gefunden', 404);
+        return [isset($o['bid']) ? round((float)$o['bid'], 2) : null, $o];
+    }
     if (str_starts_with($t, 'keyword')) {
         $r = ads('POST', '/sp/keywords/list', MEDIA['keyword'], ['keywordIdFilter' => ['include' => [$id]]]);
         $o = $r['keywords'][0] ?? null;
@@ -147,6 +168,12 @@ function ads_current(array $a): array {
 /** Schreibt den neuen Wert zu Amazon. */
 function apply_value(array $a, $value, array $obj): void {
     $t = $a['type']; $id = (string)$a['entity_id'];
+    if ($t === 'sb_keyword_bid') {
+        $r = sb_kw_call('PUT', '/sb/keywords', [['keywordId' => (int)$id, 'adGroupId' => (int)($obj['adGroupId'] ?? $a['ad_group_id'] ?? 0),
+            'campaignId' => (int)($obj['campaignId'] ?? $a['campaign_id'] ?? 0), 'bid' => (float)$value]], 'application/vnd.sbkeywordresponse.v3+json');
+        if (($r[0]['code'] ?? '') !== 'SUCCESS') fail('Amazon hat abgelehnt: ' . json_encode($r[0] ?? $r, JSON_UNESCAPED_UNICODE), 502);
+        return;
+    }
     if ($t === 'keyword_bid' || $t === 'keyword_state') {
         $k = ['keywordId' => $id] + ($t === 'keyword_bid' ? ['bid' => (float)$value] : ['state' => strtoupper((string)$value)]);
         $r = ads('PUT', '/sp/keywords', MEDIA['keyword'], ['keywords' => [$k]]);
@@ -181,7 +208,7 @@ function validate(array $a, $value): mixed {
         if (preg_match('/[<>]/', $v)) fail('Kampagnenname darf keine spitzen Klammern enthalten');
         return $v;
     }
-    $h = (int)date('G'); if ($h < HOUR_FROM || $h >= HOUR_TO) fail('Ausführung nur zwischen 06:00 und 22:00 Uhr (Nachtregel in Scale Insights)');
+    $h = (int)date('G'); if ($h < HOUR_FROM || $h >= HOUR_TO) fail('Ausführung nur zwischen 06:00 und 22:00 Uhr (Nachtregel)');
     if (str_ends_with($a['type'], '_bid')) {
         $v = round((float)str_replace(',', '.', (string)$value), 2);
         if ($v < BID_MIN || $v > BID_MAX) fail('Gebot muss zwischen 0,10 € und 3,00 € liegen');

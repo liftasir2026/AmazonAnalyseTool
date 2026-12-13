@@ -4,7 +4,7 @@
 1. Sponsored-Brands-Zeilen (SB-Produktkollektion und SB-Video) in ranks.rows[].campaigns:
    alle SB-Keywords mit diesem Text (fehlertolerant wie bei SP) in SB-Kampagnen, deren Anzeige einen eurer Artikel
    zeigt. Gebot live aus der Amazon Ads API, Impressionen/Klicks/Kosten/Käufe der Kampagnen-Woche (ranks.camp_window)
-   aus dem SB-Bericht sbTargeting. Die Zeilen sind nur zur Ansicht (kein action_id, kein Gebot speichern im Tool).
+   aus dem SB-Bericht sbTargeting. Gebote der SB-Keywords sind im Tool änderbar (Aktionstyp sb_keyword_bid).
 
 2. Organische Käufe in ranks.rows[].market:
    our_purchases (Search Query Performance, Haupt-ASIN) minus Werbekäufe auf genau diesen Suchbegriff im selben
@@ -213,10 +213,15 @@ def rank_history(keyword, start, end):
 
 
 n_sb = n_org = 0
+_fd = os.path.basename(a.target)[:10]
+file_date = _fd if re.match(r'\d{4}-\d{2}-\d{2}$', _fd) else str(data.get('file_date') or '')[:10]
 for p in data['products']:
     c = next((x for x in cfg['products'] if x['key'] == p['key']), None)
     if not c or not p.get('ranks'):
         continue
+    # SB-Gebote im Tool änderbar: je SB-Keyword eine Inline-Aktion (bei erneutem Lauf vorher entfernen)
+    p['actions'] = [x for x in (p.get('actions') or []) if '-sbkw' not in str(x.get('id', ''))]
+    sb_aid = {}
     variants = {c['asin']: '1er'}
     for i, v in enumerate(c.get('variant_asins', [])):
         labels = c.get('variant_labels', [])
@@ -253,6 +258,18 @@ for p in data['products']:
                 continue  # pausierte SB-Keywords ohne Kosten in der Woche nicht anzeigen
             cl, imp, cost, pur, sal = num(m.get('clicks')), num(m.get('impressions')), num(m.get('cost')), num(m.get('purchases')), num(m.get('sales'))
             tos = m.get('topOfSearchImpressionShare')
+            aid = ''
+            if file_date and k.get('bid') is not None:
+                kid = str(k['keywordId'])
+                if kid not in sb_aid:
+                    sb_aid[kid] = f"{file_date}-{p['key']}-sbkw{len(sb_aid) + 1}"
+                    p['actions'].append({'id': sb_aid[kid], 'inline': True, 'type': 'sb_keyword_bid', 'entity_id': kid,
+                                         'campaign_id': str(k['campaignId']), 'ad_group_id': str(k['adGroupId']),
+                                         'label': f"{k['keywordText']} [{str(k.get('matchType', '')).lower()}] ({'SBV' if g['video'] else 'SB'})",
+                                         'campaign_name': cc.get('name', '?'), 'old_value': round(float(k['bid']), 2),
+                                         'new_value': round(float(k['bid']), 2),
+                                         'reason': 'Manuelle Gebotsanpassung aus der Ranking-Tabelle', 'priority': 'niedrig'})
+                aid = sb_aid[kid]
             cs.append({'ad_type': 'SBV' if g['video'] else 'SB', 'campaign': cc.get('name', '?'), 'campaign_id': str(k['campaignId']),
                        'keyword_id': str(k['keywordId']), 'keyword_text': k['keywordText'], 'similar': sim != 'genau',
                        'match': str(k.get('matchType', '')).lower(), 'variant': ', '.join(sorted(variants[x] for x in asins)),
@@ -261,7 +278,7 @@ for p in data['products']:
                        'cpc_7d': round(cost / cl, 2) if cl else None, 'orders_7d': pur, 'spend_7d': round(cost, 2),
                        'acos_7d': round(cost / sal * 100, 1) if sal else None,
                        'tos_7d': round(float(tos) * (100 if float(tos) <= 1 else 1), 1) if tos not in (None, '') else None,
-                       'tos_last': None, 'action_id': ''})
+                       'tos_last': None, 'action_id': aid})
             n_sb += 1
         row['campaigns'] = sorted(cs, key=lambda x: (not x['on'], x['variant'], bool(x.get('ad_type')), x['match'] != 'exact', -(x.get('spend_7d') or 0)))
         # --- 2. organische Käufe
