@@ -195,8 +195,19 @@ function metrics(array $s): array {
 }
 function compute(string $day, array $orders, ?array $ads, array $uc, array $latest, ?array $sb = null): array {
     $per = [];  // asin => units, sales, promo, est_units
+    // Bestellungen ohne Preis (noch „Pending“) mit dem AKTUELLEN Preis bewerten, nicht mit dem 14-Tage-Schnitt
+    // (der enthält Angebots- und Altpreise): 1. Preis heutiger Bestellungen derselben ASIN, 2. Ø-Preis des letzten Tages
+    // laut Amazon Sales & Traffic (data/sp_sessions_cache.json), 3. 14-Tage-Schnitt aus unit_costs.json.
+    $cur = [];
+    $cache = jread(__DIR__ . '/data/sp_sessions_cache.json')['days'] ?? [];
+    ksort($cache);
+    foreach ($cache as $dd) foreach ($dd as $v) if (!empty($v['asin']) && ($v['units'] ?? 0) > 0) $cur[$v['asin']] = round($v['sales'] / $v['units'], 2);
+    $seen = [];
+    foreach ($orders as $o) foreach ($o['items'] ?? [] as $it) if ($it['price'] !== null && $it['qty'] > 0) $seen[$it['asin']][] = $it['price'] / $it['qty'];
+    foreach ($seen as $a => $ps) { sort($ps); $cur[$a] = round($ps[intdiv(count($ps), 2)], 2); }
     foreach ($orders as $o) foreach ($o['items'] ?? [] as $it) {
         $a = $it['asin']; $u = $uc['asins'][$a] ?? null;
+        if ($u && isset($cur[$a])) $u['price'] = $cur[$a];
         $x = $per[$a] ?? ['units' => 0, 'sales' => 0.0, 'promo' => 0.0, 'est_units' => 0];
         $x['units'] += $it['qty'];
         if ($it['price'] !== null) { $x['sales'] += $it['price']; $x['promo'] += $it['promo']; }
