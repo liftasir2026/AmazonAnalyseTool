@@ -981,7 +981,7 @@ function todayHtml(p, msg) {
     if (sales > 0) {
       const pct = ads / sales * 100, over = pct > AD_LIMIT;
       const by = Object.entries(T.products).filter(([, x]) => x.sales).map(([k, x]) => `${esc((DATA.products.find(y => y.key === k) || {}).name || k)} ${fmtPct(Math.abs(x.ads_amazon != null ? x.ads_amazon : (x.ads_sellerboard || 0)) / x.sales * 100)}`).join(' · ');
-      tot = `<div class="td-note${over ? ' td-err' : ''}" title="${by}"><b>Werbeanteil heute, alle Artikel: ${fmtPct(pct)}</b> (${fmtEur(ads)} Werbung von ${fmtEur(sales)} Umsatz, Stand ${esc(T.generated || '')}) · Grenze ${fmtPct(AD_LIMIT)} · ${over ? '⚠️ über der Grenze – Werbung pausieren prüfen' : '✅ unter der Grenze'}</div>`;
+      tot = `<div class="td-note${over ? ' td-err' : ''}" title="${by}"><b>Werbeanteil heute, alle Artikel: ${fmtPct(pct)}</b> (${fmtEur(ads)} Werbung von ${fmtEur(sales)} Umsatz · Werbekosten Stand ${esc(T.ads_as_of || T.generated || '')}) · Grenze ${fmtPct(AD_LIMIT)} · ${over ? '⚠️ über der Grenze – Werbung pausieren prüfen' : '✅ unter der Grenze'}</div>`;
     }
   }
   if (!q) return `<div class="todaybox" id="todayBox"><div class="td-h"><span class="td-t">Heute <span class="muted2">· noch kein Profit-Check für heute</span></span>${btn}</div>${note}${tot}</div>`;
