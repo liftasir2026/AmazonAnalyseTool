@@ -797,6 +797,7 @@ function rankCell(v, prev, ad) {
 }
 
 // ---- Kalenderwochen (Mo–So), Vorwochen-Vergleich, Prognose und Zeitstrahl der Kacheln (data/history.json, kpi_history.py) ----
+const AD_LIMIT = 12.5;  // max. Werbeanteil am Umsatz pro Tag (Lif, 14.12.)
 let HIST = null, TODAY = null, LIVE = null, LIVE_T = null, DAY = 'latest';
 const KPI = {
   bsr: { l: 'BSR', f: fmtInt, better: 'down', rel: true },
@@ -971,7 +972,19 @@ function todayHtml(p, msg) {
   const L = LIVE && LIVE.date === isoNow() ? LIVE : null;
   const errs = [msg, T && T.ads_error, T && T.sb_error, ...((L && L.errors) || [])].filter((x, i, a) => x && a.indexOf(x) === i);
   const note = errs.length ? `<div class="td-note td-err">${errs.map(esc).join(' · ')}</div>` : '';
-  if (!q) return `<div class="todaybox" id="todayBox"><div class="td-h"><span class="td-t">Heute <span class="muted2">· noch kein Profit-Check für heute</span></span>${btn}</div>${note}</div>`;
+  // Werbeanteil heute über alle Artikel (SP + SB, inkl. nicht zugeordneter SB-Kosten) gegen die Grenze von 12,5 % des Umsatzes
+  let tot = '';
+  if (T && T.products) {
+    const P = Object.values(T.products);
+    const sales = P.reduce((a, x) => a + (x.sales || 0), 0);
+    const ads = P.reduce((a, x) => a + Math.abs(x.ads_amazon != null ? x.ads_amazon : (x.ads_sellerboard || 0)), 0) + Math.abs(typeof T.sb_unassigned === 'number' ? T.sb_unassigned : ((T.sb_unassigned && T.sb_unassigned.cost) || 0));
+    if (sales > 0) {
+      const pct = ads / sales * 100, over = pct > AD_LIMIT;
+      const by = Object.entries(T.products).filter(([, x]) => x.sales).map(([k, x]) => `${esc((DATA.products.find(y => y.key === k) || {}).name || k)} ${fmtPct(Math.abs(x.ads_amazon != null ? x.ads_amazon : (x.ads_sellerboard || 0)) / x.sales * 100)}`).join(' · ');
+      tot = `<div class="td-note${over ? ' td-err' : ''}" title="${by}"><b>Werbeanteil heute, alle Artikel: ${fmtPct(pct)}</b> (${fmtEur(ads)} Werbung von ${fmtEur(sales)} Umsatz, Stand ${esc(T.generated || '')}) · Grenze ${fmtPct(AD_LIMIT)} · ${over ? '⚠️ über der Grenze – Werbung pausieren prüfen' : '✅ unter der Grenze'}</div>`;
+    }
+  }
+  if (!q) return `<div class="todaybox" id="todayBox"><div class="td-h"><span class="td-t">Heute <span class="muted2">· noch kein Profit-Check für heute</span></span>${btn}</div>${note}${tot}</div>`;
   const wk = q.week, gP = GOAL.profit7, gS = GOAL.sales, adsOpen = q.ads_amazon == null && !(q.ads_sellerboard != null && !live);
   const src = live
     ? `Button-Lauf: Umsatz aus Amazon-Bestellungen (${fmtInt(T.orders)} Best.), Kosten hochgerechnet mit Sellerboard-Sätzen ${esc(T.unit_costs_from || '')}, Werbekosten ${(T.ads_source || '').startsWith('Amazon Ads API') ? 'direkt aus Amazon Ads' + ((T.ads_source || '').includes('SB') ? ' (Sponsored Products + Brands/Video)' : ' (nur Sponsored Products)') : run ? 'kommen noch (Amazon-Report läuft, meist 20–40 Min.)' : 'fehlen'}`
@@ -984,7 +997,7 @@ function todayHtml(p, msg) {
     ${it('Werbekosten heute', adTxt, q.ad_sales != null ? 'Werbeumsatz ' + fmtEur(q.ad_sales) + (q.ad_sales ? ' · ACOS ' + fmtPct(-q.ads_amazon / q.ad_sales * 100) : '') : '')}
     ${it(adsOpen ? 'Gewinn heute vor Werbung' : 'Gewinn heute (operativ)', `<span class="${q.net >= 0 ? 'green' : 'red'}">${fmtEur(q.net)}</span>`, q.margin != null ? 'Marge ' + fmtPct(q.margin) + (live ? ' · Hochrechnung' : '') : '')}
     ${wk ? it(`Woche KW ${isoWeek(wk.from)} inkl. heute`, `${fmtEur(wk.net)} Gewinn · ${fmtEur(wk.sales)} Umsatz`, wk.fc_net != null ? `Prognose So: <b class="${wk.fc_net > gP ? 'green' : 'red'}">~${fmtShort('profit', wk.fc_net)}</b> ${wk.fc_net > gP ? '✓' : '✗'} Ziel ${gP} € · <b class="${wk.fc_sales > gS ? 'green' : 'red'}">~${fmtShort('sales', wk.fc_sales)}</b> ${wk.fc_sales > gS ? '✓' : '✗'} Ziel ${fmtShort('sales', gS)}` : '') : ''}
-  </div>${note}</div>`;
+  </div>${note}${tot}</div>`;
 }
 function render(p) {
   if (!p || p.status === 'pending') return `<div class="empty">${esc(p?.name)}: wird beim nächsten täglichen Lauf befüllt.</div>`;

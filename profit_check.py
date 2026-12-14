@@ -185,6 +185,11 @@ def main():
     for k, m in res.items():
         wk = m['week'] or {}
         print(f"{k}: Umsatz {m['sales']} € · Einheiten {m['units']} · Werbung Amazon {m['ads_amazon']} € (davon SB {m.get('ads_sb', 0)} €) (Sellerboard {m['ads_sellerboard']} €) · Gewinn {m['net']} € · Woche Gewinn {wk.get('net')} € → Prognose Gewinn bis So {wk.get('fc_net')} €")
+    ts = sum(m.get('sales') or 0 for m in res.values())
+    ta = sum(abs(m['ads_amazon'] if m.get('ads_amazon') is not None else (m.get('ads_sellerboard') or 0)) for m in res.values()) + abs(sb_unassigned or 0)
+    if ts:
+        pct = ta / ts * 100
+        print(f"WERBEANTEIL HEUTE (alle Artikel): {pct:.1f} % = {ta:.2f} € Werbung von {ts:.2f} € Umsatz · Grenze 12,5 % → {'ÜBER der Grenze' if pct > 12.5 else 'unter der Grenze'}")
     if ads_err:
         print('Werbekosten aus Sellerboard, Ads-API-Fehler:', ads_err)
     print('ok')
