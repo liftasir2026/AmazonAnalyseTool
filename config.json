@@ -22,14 +22,44 @@
    ],
    "break_even_acos": 36,
    "variant_asins": [
-    "B0CCS8BN52",
     "B0CCS75K2T"
    ],
    "variant_labels": [
-    "2er",
     "3er"
    ],
-   "portfolio_id": "109379740604006"
+   "portfolio_id": "109379740604006",
+   "family": [
+    {
+     "asin": "B0CCS8BN52",
+     "label": "2er",
+     "key": "kamin2er",
+     "note": "seit 14.12. eigenes Listing (aus Variationsfamilie gelöst)"
+    }
+   ]
+  },
+  {
+   "key": "kamin2er",
+   "name": "Kaminscheibenreiniger 2er",
+   "asin": "B0CCS8BN52",
+   "parent_asin": null,
+   "sku": "OL4-2",
+   "keywords": [
+    "kaminscheibenreiniger",
+    "kaminglasreiniger",
+    "kaminscheibenreiniger spray",
+    "kaminreiniger scheibe",
+    "kamin glas reiniger",
+    "kaminzubehör",
+    "kaminreiniger",
+    "kaminofen reiniger",
+    "kaminglas reiniger",
+    "kamin reiniger glas"
+   ],
+   "break_even_acos": 36,
+   "variant_asins": [],
+   "variant_labels": [],
+   "portfolio_id": "109379740604006",
+   "family_of": "kamin"
   },
   {
    "key": "schimmel",

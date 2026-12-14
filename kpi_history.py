@@ -77,6 +77,8 @@ def main():
     for c in cfg.get('products', []):
         h = out.setdefault(c['key'], {'daily': {}, 'bsr': {}, 'profit7': {}, 'top5': {}})
         lab = {c['asin']: '1er'}
+        for f in c.get('family') or []:  # gelöste Varianten (eigenes Produkt) zählen für die Familie weiter mit
+            lab[f['asin']] = f['label']
         for i, a in enumerate(c.get('variant_asins') or []):
             lab[a] = (c.get('variant_labels') or [])[i] if i < len(c.get('variant_labels') or []) else a
         var = dict((old.get(c['key']) or {}).get('variants') or {})
@@ -103,6 +105,13 @@ def main():
             cur = h.setdefault('ranks', {}).setdefault(kw, {})
             for dt, v in dd.items():
                 cur.setdefault(dt, v)
+    # Rang einer gelösten Variante = Rang der Haupt-ASIN ihres eigenen Produkts → als Variantenrang der Familie
+    for c in cfg.get('products', []):
+        for f in c.get('family') or []:
+            src = (out.get(f['key']) or {}).get('ranks') or {}
+            dst = out.setdefault(c['key'], {'daily': {}, 'bsr': {}, 'profit7': {}, 'top5': {}}).setdefault('vranks', {}).setdefault(f['label'], {})
+            for kw, dd in src.items():
+                dst.setdefault(kw, {}).update(dd)
     for h in out.values():
         h['daily'] = [h['daily'][k] for k in sorted(h['daily'])]
     json.dump({'products': out}, open(os.path.join(DATA, 'history.json'), 'w'), ensure_ascii=False, separators=(',', ':'))

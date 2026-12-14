@@ -194,9 +194,11 @@ def main():
             print('  org', c['asin'], c['price'], c['rating'], c['bought_past_month'], (c['title'] or '')[:60])
         return
     prods = keywords_by_product()
-    jobs = [(f'{k}|{kw}', kw) for k, (kws, _) in prods.items() for kw in kws]
-    print(f'{len(jobs)} Keywords …')
-    res = fetch_all(jobs, live=live)
+    # jedes Keyword nur einmal abfragen (z. B. Kamin 1er und gelöster Kamin 2er teilen sich die Keywords)
+    uniq = sorted({kw for kws, _ in prods.values() for kw in kws})
+    print(f'{len(uniq)} Keywords …')
+    got = fetch_all([(kw, kw) for kw in uniq], live=live)
+    res = {f'{k}|{kw}': got[kw] for k, (kws, _) in prods.items() for kw in kws if got.get(kw) is not None}
     today = datetime.date.today().isoformat()
     vr = {'date': today, 'source': 'dataforseo', 'products': {}}
     full = {'date': today, 'products': {}}
