@@ -27,6 +27,17 @@ const MAX_BID_CHANGE = 0.30;   // ±30 % pro Aktion
 const TOS_MAX = 200;           // Top-of-Search-Aufschlag in %
 const HOUR_FROM = 6;           // Ausführung nur 06:00–21:59 (Nachtregel)
 const HOUR_TO = 22;
+/** Beginn der Nacht = frühester Start einer aktiven Nachtregel (Dashboard-Einstellung vor Vorgabe), höchstens 22 Uhr. */
+function night_start(): int {
+    $cfg = json_decode((string)@file_get_contents(__DIR__ . '/cron/nightrule_config.json'), true) ?: [];
+    $set = json_decode((string)@file_get_contents(__DIR__ . '/state/nightrule_settings.json'), true) ?: [];
+    $h = HOUR_TO;
+    foreach (($cfg['rules'] ?? []) as $k => $r) {
+        $m = array_merge($r, $set['rules'][$k] ?? []);
+        if (($m['enabled'] ?? true) && isset($m['from_hour']) && (int)$m['from_hour'] >= 12) $h = min($h, (int)$m['from_hour']);
+    }
+    return $h;
+}
 
 function out(array $data, int $code = 200): void { http_response_code($code); echo json_encode($data, JSON_UNESCAPED_UNICODE); exit; }
 function fail(string $msg, int $code = 400): void { out(['ok' => false, 'error' => $msg], $code); }
@@ -208,7 +219,7 @@ function validate(array $a, $value): mixed {
         if (preg_match('/[<>]/', $v)) fail('Kampagnenname darf keine spitzen Klammern enthalten');
         return $v;
     }
-    $h = (int)date('G'); if ($h < HOUR_FROM || $h >= HOUR_TO) fail('Ausführung nur zwischen 06:00 und 22:00 Uhr (Nachtregel)');
+    $h = (int)date('G'); $ns = night_start(); if ($h < HOUR_FROM || $h >= $ns) fail('Ausführung nur zwischen 06:00 und ' . $ns . ':00 Uhr (Nachtregel)');
     if (str_ends_with($a['type'], '_bid')) {
         $v = round((float)str_replace(',', '.', (string)$value), 2);
         if ($v < BID_MIN || $v > BID_MAX) fail('Gebot muss zwischen 0,10 € und 3,00 € liegen');
@@ -491,7 +502,7 @@ if ($op === 'execute') {
 
 if ($op === 'undo') {
     if (($log['status'] ?? '') !== 'executed') fail('Nur ausgeführte Aktionen können zurückgenommen werden');
-    $h = (int)date('G'); if ($a['type'] !== 'campaign_name' && ($h < HOUR_FROM || $h >= HOUR_TO)) fail('Rücknahme nur zwischen 06:00 und 22:00 Uhr');
+    $h = (int)date('G'); $ns = night_start(); if ($a['type'] !== 'campaign_name' && ($h < HOUR_FROM || $h >= $ns)) fail('Rücknahme nur zwischen 06:00 und ' . $ns . ':00 Uhr');
     [$cur, $obj] = ads_current($a);
     if (!same($cur, $log['value'])) fail('Wert wurde inzwischen anderweitig geändert (' . $cur . ') – keine Rücknahme', 409);
     apply_value($a, $log['previous'], $obj);
