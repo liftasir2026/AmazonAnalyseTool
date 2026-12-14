@@ -256,6 +256,71 @@ function compute(string $day, array $orders, ?array $ads, array $uc, array $late
     return $res;
 }
 
+
+// ---------- Werbekosten in Echtzeit (Budget-Auslastung je Kampagne, Amazon aktualisiert sie laufend) ----------
+// Ausgaben heute je Kampagne = Tagesbudget × Auslastung %. SP-Kampagne → Artikel über die beworbenen ASINs,
+// SB/Video-Kampagne → Artikel über data/sb_daily.json (Tageslauf). Nicht zuordenbare Kosten zählen nur in der Summe.
+function ads_json(string $method, string $path, array $body, string $media): array {
+    $c = cfg_ads();
+    [$code, $b] = http($method, ADS_API . $path, ['Authorization: Bearer ' . lwa($c), 'Amazon-Advertising-API-ClientId: ' . $c['client_id'],
+        'Amazon-Advertising-API-Scope: ' . $c['profile_id'], 'Content-Type: ' . $media, 'Accept: ' . $media], json_encode($body), 45);
+    if ($code >= 300) throw new RuntimeException('Amazon Ads ' . $path . ': HTTP ' . $code);
+    return json_decode($b, true) ?: [];
+}
+function ads_list(string $path, string $media, string $key, array $body): array {
+    $out = []; $nt = null;
+    do {
+        $b = $body + ['maxResults' => 1000]; if ($nt) $b['nextToken'] = $nt;
+        $r = ads_json('POST', $path, $b, $media); $out = array_merge($out, $r[$key] ?? []); $nt = $r['nextToken'] ?? null;
+    } while ($nt);
+    return $out;
+}
+function live_spend(array $uc): array {
+    $asinKey = [];
+    foreach ($uc['products'] ?? [] as $k => $pc) foreach ($pc['asins'] as $v) $asinKey[$v[0]] = $k;
+    $sp = ads_list('/sp/campaigns/list', 'application/vnd.spCampaign.v3+json', 'campaigns', ['stateFilter' => ['include' => ['ENABLED']]]);
+    $bud = []; foreach ($sp as $c) $bud[(string)$c['campaignId']] = (float)$c['budget']['budget'];
+    $votes = [];
+    foreach (ads_list('/sp/productAds/list', 'application/vnd.spProductAd.v3+json', 'productAds', ['stateFilter' => ['include' => ['ENABLED']]]) as $a) {
+        $k = $asinKey[$a['asin'] ?? ''] ?? null; if (!$k) continue;
+        $votes[(string)$a['campaignId']][$k] = ($votes[(string)$a['campaignId']][$k] ?? 0) + 1;
+    }
+    $res = ['sp' => [], 'sb' => [], 'unassigned' => 0.0, 'as_of' => null];
+    $add = function (string $kind, ?string $k, float $cost, ?string $ts) use (&$res) {
+        if ($k) $res[$kind][$k] = round(($res[$kind][$k] ?? 0) + $cost, 2); else $res['unassigned'] = round($res['unassigned'] + $cost, 2);
+        if ($ts && (!$res['as_of'] || $ts > $res['as_of'])) $res['as_of'] = $ts;
+    };
+    foreach (array_chunk(array_keys($bud), 100) as $ids) {
+        $r = ads_json('POST', '/sp/campaigns/budget/usage', ['campaignIds' => array_map('strval', $ids)], 'application/vnd.spcampaignbudgetusage.v1+json');
+        foreach ($r['success'] ?? [] as $x) {
+            $id = (string)$x['campaignId']; $v = $votes[$id] ?? [];
+            arsort($v); $add('sp', $v ? (string)array_key_first($v) : null, $bud[$id] * (float)$x['budgetUsagePercent'] / 100, $x['usageUpdatedTimestamp'] ?? null);
+        }
+    }
+    $map = jread(__DIR__ . '/data/sb_daily.json')['campaigns'] ?? [];
+    $sb = ads_json('POST', '/sb/v4/campaigns/list', ['stateFilter' => ['include' => ['ENABLED']], 'maxResults' => 100], 'application/vnd.sbcampaignresource.v4+json')['campaigns'] ?? [];
+    $sbud = []; foreach ($sb as $c) $sbud[(string)$c['campaignId']] = (float)$c['budget'];
+    if ($sbud) {
+        $r = ads_json('POST', '/sb/campaigns/budget/usage', ['campaignIds' => array_map('strval', array_keys($sbud))], 'application/vnd.sbcampaignbudgetusage.v1+json');
+        foreach ($r['success'] ?? [] as $x) { $id = (string)$x['campaignId']; $add('sb', $map[$id]['key'] ?? null, $sbud[$id] * (float)$x['budgetUsagePercent'] / 100, $x['usageUpdatedTimestamp'] ?? null); }
+    }
+    return $res;
+}
+/** Artikelwerte auf die Echtzeit-Werbekosten umstellen (Varianten behalten die Report-Werte). */
+function apply_live(array $products, array $live): array {
+    foreach ($products as $k => &$m) {
+        $cost = ($live['sp'][$k] ?? 0) + ($live['sb'][$k] ?? 0);
+        $old = $m['ads_amazon'] !== null ? abs((float)$m['ads_amazon']) : 0.0;
+        $m['net'] = round($m['net'] + $old - $cost, 2);
+        $m['ads_amazon'] = -round($cost, 2); $m['ads'] = $m['ads_amazon'];
+        $m['ads_sp'] = -round($live['sp'][$k] ?? 0, 2); $m['ads_sb'] = -round($live['sb'][$k] ?? 0, 2);
+        if (!empty($m['sales'])) { $m['margin'] = round($m['net'] / $m['sales'] * 100, 1); $m['tacos'] = round($cost / $m['sales'] * 100, 1); }
+        if (!empty($m['units'])) $m['net_per_unit'] = round($m['net'] / $m['units'], 2);
+        if (!empty($m['week'])) { $m['week']['net'] = round($m['week']['net'] + $old - $cost, 2); if (isset($m['week']['fc_net'])) $m['week']['fc_net'] = round($m['week']['fc_net'] + $old - $cost, 2); }
+    }
+    return $products;
+}
+
 /** Ein Schritt: Bestellungen holen, Werbe-Report prüfen, Ergebnis rechnen und speichern. */
 function step(array $st, bool $fresh): array {
     $day = date('Y-m-d');
@@ -291,6 +356,15 @@ function step(array $st, bool $fresh): array {
     $st['orders_ok'] = !$errs;
     $st['unit_costs_from'] = ($uc['from'] ?? '') . '–' . ($uc['to'] ?? '');
     $st['products'] = compute($day, $orders, $ads, $uc, $latest, $sb);
+    try {
+        $live = live_spend($uc);
+        $st['products'] = apply_live($st['products'], $live);
+        $st['sb_unassigned'] = $live['unassigned'];
+        $st['ads_source'] = 'Amazon Budget-Auslastung (Echtzeit, SP + SB)';
+        $st['ads_as_of'] = $live['as_of'] ? (new DateTime($live['as_of']))->setTimezone(new DateTimeZone('Europe/Berlin'))->format('H:i') : null;
+    } catch (Throwable $e) { $errs[] = 'Echtzeit-Werbekosten: ' . $e->getMessage(); $st['errors'] = $errs; }
+    // Fertig, sobald die Bestellungen da sind – auf die langsamen Werbe-Reports (nur Klicks/Werbeumsatz) nicht mehr warten
+    if ($missing === 0) $st['status'] = 'done';
     jwrite(state_dir() . '/profit_live.json', $st);
     return $st;
 }

@@ -100,13 +100,65 @@ def sb_today(day):
     return out, round(unassigned, 2)
 
 
+def live_spend(conf):
+    """Werbekosten heute in Echtzeit: Tagesbudget × Budget-Auslastung je aktiver Kampagne (SP + SB).
+    SP-Kampagne → Artikel über die beworbenen ASINs (Mehrheit), SB → Artikel über data/sb_daily.json."""
+    c = ads_daily.cfg(); tok = ads_daily.token(c)
+
+    def call(path, body, media):
+        h = {'Authorization': 'Bearer ' + tok, 'Amazon-Advertising-API-ClientId': c['client_id'],
+             'Amazon-Advertising-API-Scope': str(c['profile_id']), 'Content-Type': media, 'Accept': media}
+        with urllib.request.urlopen(urllib.request.Request(ads_daily.API + path, data=json.dumps(body).encode(), headers=h, method='POST'), timeout=60) as r:
+            return json.load(r)
+
+    def lst(path, media, key, body):
+        out, nt = [], None
+        while True:
+            b = dict(body, maxResults=1000)
+            if nt:
+                b['nextToken'] = nt
+            r = call(path, b, media); out += r.get(key, []); nt = r.get('nextToken')
+            if not nt:
+                return out
+    asin_key = {a: p['key'] for p in conf['products'] for a in [p['asin']] + list(p.get('variant_asins') or [])}
+    camps = lst('/sp/campaigns/list', 'application/vnd.spCampaign.v3+json', 'campaigns', {'stateFilter': {'include': ['ENABLED']}})
+    bud = {str(x['campaignId']): x['budget']['budget'] for x in camps}
+    votes = {}
+    for a in lst('/sp/productAds/list', 'application/vnd.spProductAd.v3+json', 'productAds', {'stateFilter': {'include': ['ENABLED']}}):
+        k = asin_key.get(a.get('asin'))
+        if k:
+            v = votes.setdefault(str(a['campaignId']), {}); v[k] = v.get(k, 0) + 1
+    res = {'sp': {}, 'sb': {}, 'unassigned': 0.0, 'as_of': None}
+
+    def add(kind, k, cost, ts):
+        if k:
+            res[kind][k] = round(res[kind].get(k, 0) + cost, 2)
+        else:
+            res['unassigned'] = round(res['unassigned'] + cost, 2)
+        if ts and (not res['as_of'] or ts > res['as_of']):
+            res['as_of'] = ts
+    ids = list(bud)
+    for i in range(0, len(ids), 100):
+        for x in call('/sp/campaigns/budget/usage', {'campaignIds': ids[i:i + 100]}, 'application/vnd.spcampaignbudgetusage.v1+json').get('success', []):
+            cid = str(x['campaignId']); v = votes.get(cid) or {}
+            add('sp', max(v, key=v.get) if v else None, bud[cid] * x['budgetUsagePercent'] / 100, x.get('usageUpdatedTimestamp'))
+    mp = json.load(open(os.path.join(HERE, 'data', 'sb_daily.json'))).get('campaigns', {})
+    sbc = call('/sb/v4/campaigns/list', {'stateFilter': {'include': ['ENABLED']}, 'maxResults': 100}, 'application/vnd.sbcampaignresource.v4+json').get('campaigns', [])
+    sbud = {str(x['campaignId']): x['budget'] for x in sbc}
+    if sbud:
+        for x in call('/sb/campaigns/budget/usage', {'campaignIds': list(sbud)}, 'application/vnd.sbcampaignbudgetusage.v1+json').get('success', []):
+            cid = str(x['campaignId'])
+            add('sb', (mp.get(cid) or {}).get('key'), sbud[cid] * x['budgetUsagePercent'] / 100, x.get('usageUpdatedTimestamp'))
+    return res
+
+
 def main():
     src = os.path.join(HERE, 'tmp', 'sellerboard_today.json')
     sb = json.load(open(src))
     per = sb['periods']['today']; day = per['to']
     fl = sb.get('fields') or FIELDS
     ads, ads_err = None, None
-    if '--no-ads' not in sys.argv:
+    if '--reports' in sys.argv:
         try:
             ads = ads_today(day)
         except Exception as e:  # Sellerboard-Werte trotzdem zeigen
@@ -179,8 +231,34 @@ def main():
                 week['rest_days'] = rest
         m['week'] = week
         res[pc['key']] = m
+    live, live_err = None, None
+    try:
+        live = live_spend(conf)
+    except Exception as e:
+        live_err = 'Echtzeit-Werbekosten: ' + str(e)
+    if live:
+        for k, m in res.items():
+            cost = live['sp'].get(k, 0) + live['sb'].get(k, 0)
+            old = abs(m['ads_amazon']) if m.get('ads_amazon') is not None else abs(m.get('ads_sellerboard') or 0)
+            m['net'] = round(m['net'] + old - cost, 2)
+            m['ads_amazon'] = -round(cost, 2); m['ads_sp'] = -round(live['sp'].get(k, 0), 2); m['ads_sb'] = -round(live['sb'].get(k, 0), 2)
+            if m.get('sales'):
+                m['margin'] = round(m['net'] / m['sales'] * 100, 1); m['tacos'] = round(cost / m['sales'] * 100, 1)
+            if m.get('units'):
+                m['net_per_unit'] = round(m['net'] / m['units'], 2)
+            wk = m.get('week')
+            if wk:
+                wk['net'] = round(wk['net'] + old - cost, 2)
+                if 'fc_net' in wk:
+                    wk['fc_net'] = round(wk['fc_net'] + old - cost, 2)
+        sb_unassigned = live['unassigned']
+        ads = ads or {}
+    as_of = None
+    if live and live.get('as_of'):
+        as_of = datetime.datetime.fromisoformat(live['as_of'].replace('Z', '+00:00')).astimezone().strftime('%H:%M')
     out = {'generated': datetime.datetime.now().strftime('%d.%m.%Y %H:%M'), 'date': day,
-           'ads_source': ('Amazon Ads API (SP + SB)' if not sb_err else 'Amazon Ads API (nur SP)') if ads is not None else 'Sellerboard', 'ads_error': ads_err or sb_err, 'sb_unassigned': sb_unassigned, 'products': res}
+           'ads_source': 'Amazon Budget-Auslastung (Echtzeit, SP + SB)' if live else (('Amazon Ads API (SP + SB)' if not sb_err else 'Amazon Ads API (nur SP)') if ads is not None else 'Sellerboard'),
+           'ads_as_of': as_of, 'ads_error': live_err or ads_err or sb_err, 'sb_unassigned': sb_unassigned, 'products': res}
     json.dump(out, open(os.path.join(HERE, 'data', 'today.json'), 'w'), ensure_ascii=False, indent=1)
     for k, m in res.items():
         wk = m['week'] or {}
