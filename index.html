@@ -443,9 +443,13 @@ function tWin(h, from, to, variant, kws, rankTo) {
   }
   if (pd.length) {
     m.sales = sum(pd, d => daily[d].sales) / pd.length;
-    const sd = pd.filter(d => daily[d].sessions > 0);  // Tage ohne Sitzungen = von Amazon noch nicht geliefert
-    const ses = sum(sd, d => daily[d].sessions), un = sum(sd, d => daily[d].units);
+    // Sitzungen/Conversion über alle Varianten (die Artikel-Tagesreihe hat nur die Sitzungen des 1ers);
+    // Tage ohne Sitzungen = von Amazon noch nicht geliefert
+    const tot = (d, f) => Object.values(V[d] || {}).reduce((a, x) => a + (x[f] || 0), 0);
+    const sd = vd.filter(d => tot(d, 'sessions') > 0);
+    const ses = sum(sd, d => tot(d, 'sessions')), un = sum(sd, d => tot(d, 'units'));
     m.sessions = sd.length ? ses / sd.length : null; m.cvr = ses ? un / ses * 100 : null;
+    if (variant && sd.length) { const vs = sum(sd, d => ((V[d] || {})[variant] || {}).sessions), vu = sum(sd, d => ((V[d] || {})[variant] || {}).units); m.var_sessions = vs / sd.length; m.var_cvr = vs ? vu / vs * 100 : null; }
     m.ads = sum(pd, d => daily[d].ad_cost_all ?? daily[d].ppc_cost) / pd.length;
     m.tacos = m.sales ? m.ads / m.sales * 100 : null;
   }
@@ -506,10 +510,12 @@ async function renderTests(msg) {
       t.variant ? ['Preis ' + t.variant + ' (Ø)', 'var_price', fmtEur, null] : null,
       t.variant ? ['Stück/Tag ' + t.variant, 'var_units', v => v == null ? '–' : v.toLocaleString('de-DE', { maximumFractionDigits: 1 }), false] : null,
       ['Stück/Tag alle Varianten', 'units', v => v == null ? '–' : v.toLocaleString('de-DE', { maximumFractionDigits: 1 }), false],
+      t.variant ? ['Sitzungen/Tag ' + t.variant, 'var_sessions', v => v == null ? '–' : v.toLocaleString('de-DE', { maximumFractionDigits: 0 }), false] : null,
+      t.variant ? ['Conversion ' + t.variant, 'var_cvr', fmtPct, false] : null,
       ['Anteil Vorteilspacks (Stück)', 'pack_share', fmtPct, false],
       ['Umsatz/Tag', 'sales', fmtEur, false],
-      ['Sitzungen/Tag', 'sessions', v => v == null ? '–' : v.toLocaleString('de-DE', { maximumFractionDigits: 0 }), false],
-      ['Conversion', 'cvr', fmtPct, false],
+      ['Sitzungen/Tag alle Varianten', 'sessions', v => v == null ? '–' : v.toLocaleString('de-DE', { maximumFractionDigits: 0 }), false],
+      ['Conversion alle Varianten', 'cvr', fmtPct, false],
       ['Werbekosten/Tag', 'ads', fmtEur, true],
       ['TACOS', 'tacos', fmtPct, true],
       ['Deckungsbeitrag nach Werbung/Tag', 'db', fmtEur, false],
@@ -530,7 +536,7 @@ async function renderTests(msg) {
     const stCol = t.status === 'läuft' ? '#f90' : t.status === 'abgeschlossen' ? 'var(--green)' : 'var(--muted)';
     h += `<details class="sec" open><summary><h2><span class="brt">▸</span>${esc(t.title)} <span class="hint">${esc(pname(t.product))}${t.variant ? ' · ' + esc(t.variant) : ''} · ${esc(t.kind || '')} · ab ${fmtD(t.start)}${t.end ? ' bis ' + fmtD(t.end) : ''}</span> <span class="chg" style="background:none;border:1px solid ${stCol};color:${stCol}">${esc(t.status)}</span></h2></summary><div style="padding:0 14px 14px">
       <div class="muted" style="font-size:13px;margin-bottom:8px">${t.before || t.after ? `<b>Änderung:</b> ${esc(t.before)} → ${esc(t.after)}` : ''}${t.expected ? ` · <b>Erwartung:</b> ${esc(t.expected)}` : ''}</div>
-      <div class="tw"><table><tr><th>Kennzahl</th><th class="num">vorher<br><span class="hint">${fmtD(dAdd(t.start, -7))}–${fmtD(dAdd(t.start, -1))}</span></th><th class="num">nachher 7 T.<br><span class="hint">${fmtD(t.start)}–${fmtD([dAdd(t.start, 6), aEnd].sort()[0])}${prelim ? ' · bisher ' + a7.n_var + ' T. Verkaufsdaten' : ''}</span></th><th class="num">Δ${prelim ? '<br><span class="hint">vorläufig</span>' : ''}</th>${a14 ? `<th class="num">nachher 14 T.</th><th class="num">Δ</th>` : ''}</tr>${tb}</table></div>
+      <div class="tw"><table><tr><th>Kennzahl</th><th class="num">vorher<br><span class="hint">${fmtD(dAdd(t.start, -7))}–${fmtD(dAdd(t.start, -1))}</span></th><th class="num">nachher 7 T.<br><span class="hint">${aEnd < t.start ? 'ab ' + fmtD(t.start) + ' · noch keine Verkaufsdaten' : fmtD(t.start) + '–' + fmtD([dAdd(t.start, 6), aEnd].sort()[0])}${prelim && aEnd >= t.start ? ' · bisher ' + a7.n_var + ' T. Verkaufsdaten' : ''}</span></th><th class="num">Δ${prelim ? '<br><span class="hint">vorläufig</span>' : ''}</th>${a14 ? `<th class="num">nachher 14 T.</th><th class="num">Δ</th>` : ''}</tr>${tb}</table></div>
       <div class="reco" style="margin-top:10px;border-left-color:${stCol}">${auto}${t.verdict ? `<div style="margin-top:6px"><b>Fazit:</b> ${esc(t.verdict)}</div>` : ''}</div>
       ${dist.length || other.length ? `<div style="font-size:13px"><b>Störfaktoren im Zeitraum ${fmtD(wFrom)}–${fmtD(wTo)}:</b><ul style="margin:4px 0">${other.map(o => `<li>Anderer Test: ${esc(o.title)} (ab ${fmtD(o.start)})</li>`).join('')}${dist.slice(0, 12).map(c => { const v = x => x == null ? '' : typeof x === 'object' ? 'neu angelegt' : String(x); return `<li>${esc(c.at)} · ${esc(c.label || (c.type === 'create_exact' ? 'Neue Exact-Kampagne' : c.type))}${c.campaign ? ' · ' + esc(c.campaign) : ''}: ${c.previous != null && typeof c.previous !== 'object' ? esc(v(c.previous)) + ' → ' : ''}${esc(v(c.value))}</li>`; }).join('')}${dist.length > 12 ? `<li>… und ${dist.length - 12} weitere</li>` : ''}</ul></div>` : ''}
       ${t.notes ? `<div class="muted" style="font-size:13px;white-space:pre-wrap">${esc(t.notes)}</div>` : ''}
