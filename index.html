@@ -461,7 +461,11 @@ function tWin(h, from, to, variant, kws, rankTo) {
     m.db = (db - vads) / vd.length;
   }
   const rdays = []; for (let d = from; d <= (rankTo || to); d = dAdd(d, 1)) rdays.push(d);
-  m.ranks = kws.map(k => { const r = R[k] || {}; const v = rdays.map(d => r[d]).filter(x => x != null); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; });
+  const avgR = r => { const v = rdays.map(d => (r || {})[d]).filter(x => x != null); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; };
+  const pres = r => rdays.filter(d => (r || {})[d] != null).length;  // an wie vielen Tagen gefunden
+  m.ranks = kws.map(k => avgR(R[k]));
+  m.vranks = variant && variant !== '1er' ? kws.map(k => avgR(((h.vranks || {})[variant] || {})[k])) : null;
+  m.both = variant && variant !== '1er' ? kws.map(k => rdays.filter(d => (R[k] || {})[d] != null && (R[k] || {})[d] <= 48 && ((((h.vranks || {})[variant] || {})[k]) || {})[d] != null && ((((h.vranks || {})[variant] || {})[k]) || {})[d] <= 48).length + '/' + rdays.length) : null;
   return m;
 }
 function tDelta(a, b, lowerBetter, places) {
@@ -513,6 +517,7 @@ async function renderTests(msg) {
     const cell = (m, k, f) => `<td class="num">${m ? f(m[k]) : '–'}</td>`;
     const prelim = a7.n_var < 7, dstyle = prelim ? ' style="opacity:.45"' : '';
     let tb = rows.map(([lab, k, f, lb]) => `<tr><td>${lab}</td>${cell(bef, k, f)}${cell(a7, k, f)}<td class="num"${dstyle}>${lb === null ? '' : tDelta(bef[k], a7[k], lb)}</td>${a14 ? cell(a14, k, f) + `<td class="num">${lb === null ? '' : tDelta(bef[k], a14[k], lb)}</td>` : ''}</tr>`).join('');
+    if (a7.vranks) tb += kws.map((k, i) => `<tr><td>Ø Rang „${esc(k)}“ (${esc(t.variant)}, organisch)</td><td class="num">${bef.vranks[i] == null ? '–' : bef.vranks[i].toFixed(1)}</td><td class="num">${a7.vranks[i] == null ? '–' : a7.vranks[i].toFixed(1)}</td><td class="num"${dstyle}>${tDelta(bef.vranks[i], a7.vranks[i], true, true)}</td>${a14 ? `<td class="num">${a14.vranks[i] == null ? '–' : a14.vranks[i].toFixed(1)}</td><td class="num">${tDelta(bef.vranks[i], a14.vranks[i], true, true)}</td>` : ''}</tr><tr><td class="muted">Tage mit 1er und ${esc(t.variant)} auf Seite 1–2</td><td class="num">${bef.both[i]}</td><td class="num">${a7.both[i]}</td><td></td>${a14 ? `<td class="num">${a14.both[i]}</td><td></td>` : ''}</tr>`).join('');
     tb += kws.map((k, i) => `<tr><td>Ø Rang „${esc(k)}“ (1er, organisch)</td><td class="num">${bef.ranks[i] == null ? '–' : bef.ranks[i].toFixed(1)}</td><td class="num">${a7.ranks[i] == null ? '–' : a7.ranks[i].toFixed(1)}</td><td class="num"${dstyle}>${tDelta(bef.ranks[i], a7.ranks[i], true, true)}</td>${a14 ? `<td class="num">${a14.ranks[i] == null ? '–' : a14.ranks[i].toFixed(1)}</td><td class="num">${tDelta(bef.ranks[i], a14.ranks[i], true, true)}</td>` : ''}</tr>`).join('');
     // automatischer Hinweis
     let auto;

@@ -53,10 +53,15 @@ def main():
             rows = ((p.get('ranks') or {}).get('rows') or [])
             dates = (p.get('ranks') or {}).get('dates') or []
             rk = h.setdefault('ranks', {})
+            vrk = h.setdefault('vranks', {})
             for row in rows:
                 for dt, v in zip(dates, row.get('organic') or []):
                     if v is not None:
                         rk.setdefault(row['keyword'], {})[dt] = v
+                for lab, vv in (row.get('variants') or {}).items():
+                    for dt, v in zip(dates, vv.get('organic') or []):
+                        if v is not None:
+                            vrk.setdefault(lab, {}).setdefault(row['keyword'], {})[dt] = v
             if rows:
                 h.setdefault('top5', {})[day] = {'n': sum(1 for r in rows if top_pos(r) is not None and top_pos(r) <= 5), 'total': len(rows)}
             for pk in ('7', 'pw'):  # rollierende 7 Tage und volle Vorwoche Mo–So (Schlüssel = Enddatum)
@@ -88,6 +93,11 @@ def main():
             if dv:
                 var[day] = dv
         h['variants'] = {k: var[k] for k in sorted(var)[-180:]}
+        for lab, kws in ((old.get(c['key']) or {}).get('vranks') or {}).items():
+            for kw, dd in kws.items():
+                cur = h.setdefault('vranks', {}).setdefault(lab, {}).setdefault(kw, {})
+                for dt, v in dd.items():
+                    cur.setdefault(dt, v)
         # Ränge: ältere Tage aus der bisherigen Historie behalten
         for kw, dd in ((old.get(c['key']) or {}).get('ranks') or {}).items():
             cur = h.setdefault('ranks', {}).setdefault(kw, {})
