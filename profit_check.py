@@ -44,14 +44,14 @@ def ads_today(day):
             rid = m.group(1)
         json.dump({'day': day, 'id': rid, 'ts': time.time()}, open(rf, 'w'))
     t0 = time.time(); refreshed = False
-    while True:  # bis 45 Minuten; Amazon braucht für den laufenden Tag oft > 15 Min.
+    while True:  # bis 20 Minuten, danach Werbekosten aus Sellerboard (sonst wartet der Lauf zu lange)
         st = ads_daily.req(c, tok, 'GET', f'/reporting/reports/{rid}')
         if st['status'] == 'COMPLETED':
             break
         if st['status'] == 'FAILED':
             raise RuntimeError('Ads-Report fehlgeschlagen: ' + str(st.get('failureReason')))
-        if time.time() - t0 > 45 * 60:
-            raise RuntimeError('Ads-Report nach 45 Min. nicht fertig')
+        if time.time() - t0 > 20 * 60:
+            raise RuntimeError('Amazon-Werbebericht für heute nach 20 Min. nicht fertig – Werbekosten aus Sellerboard')
         if not refreshed and time.time() - t0 > 25 * 60:
             tok = ads_daily.token(c); refreshed = True  # Zugriffstoken läuft nach ~60 Min. ab
         time.sleep(15)
@@ -76,8 +76,8 @@ def sb_today(day):
     rid = ads_daily.req(c, tok, 'POST', '/reporting/reports', body, 'application/vnd.createasyncreportrequest.v3+json')['reportId']
     t0 = time.time()
     while True:
-        if time.time() - t0 > 50 * 60:
-            raise RuntimeError('SB-Bericht nicht rechtzeitig fertig')
+        if time.time() - t0 > 15 * 60:
+            raise RuntimeError('SB-Bericht nach 15 Min. nicht fertig')
         try:
             st = ads_daily.req(c, tok, 'GET', f'/reporting/reports/{rid}')
         except Exception:
