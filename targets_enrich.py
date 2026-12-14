@@ -88,7 +88,7 @@ def report(c, tok, start, end):
             raise
         rid = m.group(1)  # gleicher Bericht läuft bereits/ist fertig → diesen abholen
         print('Bericht existiert bereits, nutze', rid)
-    for _ in range(90):
+    for _ in range(180):
         time.sleep(10)
         st = req(c, tok, 'GET', f'/reporting/reports/{rid}')
         if st['status'] == 'COMPLETED':
@@ -160,6 +160,41 @@ def titles_only():
     print('ok titles')
 
 
+
+GR3_TOS_MAX = 10.0      # Anteil oben in der Suche (14 T.) unter 10 %
+GR3_MIN_ORDERS = 3      # mindestens 3 Bestellungen in 14 T.
+GR3_ACOS_GAP = 5        # ACOS 14 T. mindestens 5 Punkte unter der Gewinnschwelle
+GR3_AD_SHARE = 12.5     # Werbeanteil-Grenze (TACOS 7 T.): darüber nur die 3 besten Targets
+
+
+def de(v, n=1):
+    return f'{v:.{n}f}'.replace('.', ',')
+
+
+def recently_changed(file_date, days=3):
+    """entity_ids, die in den letzten `days` Tagen im Tool geändert wurden (state/actions_log.json + Tagesdateien)."""
+    try:
+        log = json.load(open(os.path.join(HERE, 'state', 'actions_log.json')))
+    except Exception:
+        return set()
+    limit = (datetime.date.fromisoformat(file_date) - datetime.timedelta(days=days)).isoformat()
+    want = {}
+    for aid, e in log.items():
+        if e.get('status') not in ('executed', 'partial') or aid[:10] < limit:
+            continue
+        want.setdefault(aid[:10], set()).add(aid)
+    out = set()
+    for d, ids in want.items():
+        try:
+            day = json.load(open(os.path.join(HERE, 'data', d + '.json')))
+        except Exception:
+            continue
+        for p in day.get('products', []):
+            for a in p.get('actions', []):
+                if a.get('id') in ids and a.get('entity_id'):
+                    out.add(str(a['entity_id']))
+    return out
+
 def main():
     if '--titles' in sys.argv:
         return titles_only()
@@ -197,6 +232,17 @@ def main():
     for x in rep:
         by_tid.setdefault(str(x.get('keywordId')), []).append(x)
 
+    changed = recently_changed(file_date)
+    # Nachts stehen die Gebote abgesenkt (Nachtregel) – für GR-3 immer vom Tagesgebot ausgehen
+    day_bid = {}
+    try:
+        for r in json.load(open(os.path.join(HERE, 'state', 'nightrule_state.json'))).values():
+            if r.get('phase') == 'night':
+                for k_, v_ in (r.get('items') or {}).items():
+                    if v_.get('day'):
+                        day_bid[k_.split(':', 1)[1]] = float(v_['day'])
+    except Exception:
+        pass
     for p in data['products']:
         pc = next((x for x in conf['products'] if x['key'] == p['key']), None)
         if not pc:
@@ -305,6 +351,63 @@ def main():
         p['targets_by_period'] = lists
         p['period_dates'] = {k: list(v) for k, v in since.items()}
         p['targets_good'], p['targets_bad'] = lists['14']['good'], lists['14']['bad']
+
+        # --- GR-3: läuft profitabel, aber selten oben → Gebot erhöhen (Vorschlag zum Bestätigen)
+        p['actions'] = [a for a in p['actions'] if a.get('rule') != 'GR-3']
+        busy = {str(a.get('entity_id')) for a in p['actions'] if not a.get('inline')}
+        rules_now = json.load(open(os.path.join(HERE, 'data', 'business_rules.json'))).get('current') or []
+        offer = any(c.get('rule') == 'GR-1' and c.get('product') == p['key'] for c in rules_now)
+        top4 = {(r.get('keyword') or '').lower() for r in (p.get('ranks') or {}).get('rows', [])
+                if isinstance(r.get('organic'), (int, float)) and r['organic'] <= 4}
+        gr3 = []
+        for tid, (ent, rows, ours) in ([] if offer else per_ent.items()):
+            if not ent or ent[1].get('state') != 'ENABLED' or tid in busy or tid in changed:
+                continue
+            e = ent[1]
+            cmp_ = all_camps.get(str(e.get('campaignId')))
+            grp = all_groups.get(str(e.get('adGroupId')))
+            if not cmp_ or cmp_['state'] != 'ENABLED' or not grp or grp['state'] != 'ENABLED' or 'PROTECT' in cmp_['name'].upper() and ent[0] == 'keyword':
+                continue
+            s14, s7 = summarize(rows, since['14']), summarize(rows, since['7'])
+            if (s14['orders'] < GR3_MIN_ORDERS or s14['acos'] is None or s14['acos'] > be - GR3_ACOS_GAP
+                    or s14['tos'] is None or s14['tos'] >= GR3_TOS_MAX or not s7['orders'] or (s7['acos'] or 999) > be):
+                continue
+            kw = (e.get('keywordText') or '').lower()
+            if ent[0] == 'keyword' and kw in top4:
+                continue  # GR-2: organisch Platz 1–4 → nicht erhöhen
+            bid = e.get('bid') or grp.get('defaultBid')
+            if not bid:
+                continue
+            bid = day_bid.get(tid, float(bid))
+            step = 0.20 if s14['acos'] <= be - 10 else 0.15
+            cap = s14['sales'] / s14['clicks'] * be / 100 if s14['clicks'] else bid
+            new = round(min(bid * (1 + step), cap), 2)
+            if new < round(bid * 1.05, 2):
+                continue
+            if ent[0] == 'keyword':
+                label = f"{e['keywordText']} [{e['matchType'].lower()}]"
+            else:
+                ae = next((x for x in e.get('expression') or [] if x.get('type') in ('ASIN_SAME_AS', 'ASIN_EXPANDED_FROM')), None)
+                label = f"ASIN {str(ae['value']).upper()}" if ae else label_of(ent, rows[0])
+                cm = comp_of(p).get(str(ae['value']).upper()) if ae else None
+                if cm and (cm.get('brand') or cm.get('product_name')):
+                    label += f" ({cm.get('brand') or cm.get('product_name')})"
+            gr3.append((s14['acos'], {'type': f"{ent[0]}_bid", 'entity_id': tid, 'campaign_id': str(e['campaignId']), 'label': label,
+                        'campaign_name': cmp_['name'], 'old_value': round(bid, 2), 'new_value': new, 'rule': 'GR-3', 'priority': 'mittel',
+                        'reason': (f"GR-3: läuft profitabel, aber selten oben – 14 T. {s14['orders']} Best., ACOS {de(s14['acos'])} % "
+                                   f"(7 T. {de(s7['acos'])} %) bei Gewinnschwelle {be:.0f} %, Anteil oben {de(s14['tos'])} % → Gebot "
+                                   f"+{round((new / bid - 1) * 100)} % (max. CPC laut Gewinnschwelle {de(cap, 2)} €)")}))
+        gr3.sort(key=lambda x: x[0])
+        tacos = (p.get('kpis') or {}).get('tacos_7d')
+        if tacos is not None and tacos > GR3_AD_SHARE:
+            gr3 = gr3[:3]
+        for i, (_, a) in enumerate(gr3, 1):
+            a['id'] = f"{file_date}-{p['key']}-gr3{i}"
+            if tacos is not None and tacos > GR3_AD_SHARE:
+                a['reason'] += f"; Werbeanteil 7 T. {de(tacos)} % über 12,5 % → nur die 3 besten"
+            p['actions'].append(a)
+        if gr3:
+            print(p['key'], 'GR-3:', len(gr3), 'Erhöhungen vorgeschlagen')
 
         # --- 7 T. für die Kampagnen in der Ranking-Tabelle: ohne gestern (Attribution unvollständig),
         #     also die 7 Tage bis einschließlich vorgestern
