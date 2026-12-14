@@ -415,10 +415,158 @@ async function loadDay(day) {
   try { DATA = await (await fetch(f + '?ts=' + Date.now())).json(); }
   catch (e) { document.getElementById('panel').innerHTML = '<div class="empty">Noch keine Daten vorhanden.</div>'; return; }
   const tabs = document.getElementById('tabs');
-  tabs.innerHTML = DATA.products.map(p => `<button data-k="${p.key}">${esc(p.name)}</button>`).join('') + `<button data-k="nightrule">🌙 Nachtregel</button><button data-k="rules">📘 Geschäftsregeln</button>`;
+  tabs.innerHTML = DATA.products.map(p => `<button data-k="${p.key}">${esc(p.name)}</button>`).join('') + `<button data-k="nightrule">🌙 Nachtregel</button><button data-k="rules">📘 Geschäftsregeln</button><button data-k="tests">🧪 Tests</button>`;
   tabs.querySelectorAll('button').forEach(b => b.onclick = () => show(b.dataset.k));
   let saved = null; try { saved = localStorage.getItem('analyse_tab'); } catch (e) {}
-  show(saved === 'nightrule' || saved === 'rules' || DATA.products.some(p => p.key === saved) ? saved : (current && DATA.products.some(p => p.key === current) ? current : DATA.products[0].key));
+  show(saved === 'nightrule' || saved === 'rules' || saved === 'tests' || DATA.products.some(p => p.key === saved) ? saved : (current && DATA.products.some(p => p.key === current) ? current : DATA.products[0].key));
+}
+
+// ---------- Tests (z. B. Preisänderungen): Vorher/Nachher je 7 Tage, Störfaktoren aus dem Änderungsprotokoll ----------
+let TESTS = null, UC = null, TEST_EDIT = null;
+const dAdd = (d, n) => { const x = new Date(d + 'T12:00:00Z'); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
+const dDiff = (a, b) => Math.round((new Date(b + 'T12:00:00Z') - new Date(a + 'T12:00:00Z')) / 864e5);
+function tWin(h, from, to, variant, kws, rankTo) {
+  const days = []; for (let d = from; d <= to; d = dAdd(d, 1)) days.push(d);
+  const daily = {}; (h.daily || []).forEach(r => daily[r.date] = r);
+  const V = h.variants || {}, R = h.ranks || {};
+  const vd = days.filter(d => V[d]), pd = days.filter(d => daily[d]);
+  const sum = (arr, f) => arr.reduce((s, d) => s + (f(d) || 0), 0);
+  const m = { n_var: vd.length, n_prod: pd.length };
+  if (variant && vd.length) {
+    const u = sum(vd, d => (V[d][variant] || {}).units), s = sum(vd, d => (V[d][variant] || {}).sales);
+    m.var_units = u / vd.length; m.var_price = u ? s / u : null;
+  }
+  if (vd.length) {
+    m.units = sum(vd, d => Object.values(V[d]).reduce((a, x) => a + (x.units || 0), 0)) / vd.length;
+    const packs = sum(vd, d => Object.entries(V[d]).reduce((a, [l, x]) => a + (l === '1er' ? 0 : (x.units || 0)), 0));
+    m.pack_share = m.units ? packs / vd.length / m.units * 100 : null;
+  }
+  if (pd.length) {
+    m.sales = sum(pd, d => daily[d].sales) / pd.length;
+    const sd = pd.filter(d => daily[d].sessions > 0);  // Tage ohne Sitzungen = von Amazon noch nicht geliefert
+    const ses = sum(sd, d => daily[d].sessions), un = sum(sd, d => daily[d].units);
+    m.sessions = sd.length ? ses / sd.length : null; m.cvr = ses ? un / ses * 100 : null;
+    m.ads = sum(pd, d => daily[d].ad_cost_all ?? daily[d].ppc_cost) / pd.length;
+    m.tacos = m.sales ? m.ads / m.sales * 100 : null;
+  }
+  // Deckungsbeitrag nach Werbung je Tag: Umsatz je Variante abzüglich MwSt., Provision, Promo, FBA, Wareneinsatz (Sellerboard-Sätze)
+  const ucp = UC && UC.products && UC.products[h._key];
+  if (ucp && vd.length) {
+    let db = 0;
+    vd.forEach(d => Object.entries(V[d]).forEach(([l, x]) => {
+      const a = (ucp.asins.find(z => z[1] === l) || [])[0], c = a && UC.asins[a]; if (!c) return;
+      db += (x.sales || 0) * (1 - (c.vat_rate || 0) - (c.promo_rate || 0) - (c.comm_rate || 0)) - (x.units || 0) * ((c.fba_unit || 0) + (c.cogs_unit || 0));
+    }));
+    const vads = vd.reduce((a, d) => a + ((daily[d] || {}).ad_cost_all ?? (daily[d] || {}).ppc_cost ?? 0), 0);
+    m.db = (db - vads) / vd.length;
+  }
+  const rdays = []; for (let d = from; d <= (rankTo || to); d = dAdd(d, 1)) rdays.push(d);
+  m.ranks = kws.map(k => { const r = R[k] || {}; const v = rdays.map(d => r[d]).filter(x => x != null); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; });
+  return m;
+}
+function tDelta(a, b, lowerBetter, places) {
+  if (a == null || b == null) return '';
+  if (places) { const d = b - a; if (Math.abs(d) < 0.05) return '<span class="muted">±0</span>'; return `<span class="${d < 0 ? 'green' : 'red'}">${d > 0 ? '+' : ''}${d.toLocaleString('de-DE', { maximumFractionDigits: 1 })} Pl.</span>`; }
+  const diff = b - a, rel = a ? diff / Math.abs(a) * 100 : null;
+  if (Math.abs(diff) < 1e-9) return '<span class="muted">±0</span>';
+  const good = lowerBetter ? diff < 0 : diff > 0;
+  return `<span class="${good ? 'green' : 'red'}">${diff > 0 ? '+' : ''}${rel != null ? rel.toLocaleString('de-DE', { maximumFractionDigits: 0 }) + ' %' : ''}</span>`;
+}
+async function renderTests(msg) {
+  const panel = document.getElementById('panel');
+  if (!TESTS || msg) { try { const r = await (await fetch('api.php?action=tests&ts=' + Date.now())).json(); TESTS = r.tests || []; } catch (e) { TESTS = []; } }
+  if (!UC) { try { UC = await (await fetch('data/unit_costs.json?ts=' + Date.now())).json(); } catch (e) { UC = {}; } }
+  if (!CH) await loadChanges();
+  const prods = DATA.products, pname = k => (prods.find(p => p.key === k) || {}).name || k;
+  const lastD = k => { const h = HIST.products[k] || {}; const v = Object.keys(h.variants || {}).sort(); return v[v.length - 1]; };
+  let h = `<h2>🧪 Tests <span class="hint">Änderungen wie Preis, Bestand oder Listing gezielt auswerten: 7 Tage vorher gegen 7 (und 14) Tage nachher, gleiche Länge, mit Hinweis auf andere Änderungen im selben Zeitraum</span></h2>`;
+  if (msg) h += `<div class="reco" style="border-left-color:${msg.ok ? 'var(--green)' : 'var(--red)'}">${esc(msg.text)}</div>`;
+  const list = TESTS.slice().sort((a, b) => (a.status === 'läuft' ? 0 : 1) - (b.status === 'läuft' ? 0 : 1) || b.start.localeCompare(a.start));
+  if (!list.length) h += `<div class="empty">Noch keine Tests angelegt.</div>`;
+  for (const t of list) {
+    const hp = Object.assign({ _key: t.product }, HIST.products[t.product] || {});
+    const p = prods.find(x => x.key === t.product);
+    const kws = (t.keywords ? t.keywords.split(',').map(s => s.trim()).filter(Boolean) : ((p && p.ranks && p.ranks.rows) || []).slice(0, 3).map(r => r.keyword));
+    const last = lastD(t.product) || t.start;
+    const bef = tWin(hp, dAdd(t.start, -7), dAdd(t.start, -1), t.variant, kws);
+    const aEnd = t.end || last;
+    const today = new Date().toISOString().slice(0, 10), rEnd = t.end || today;
+    const a7 = tWin(hp, t.start, [dAdd(t.start, 6), aEnd].sort()[0], t.variant, kws, [dAdd(t.start, 6), rEnd].sort()[0]);
+    const runDays = Math.max(0, dDiff(t.start, aEnd) + 1);
+    const a14 = runDays >= 14 ? tWin(hp, t.start, [dAdd(t.start, 13), aEnd].sort()[0], t.variant, kws, [dAdd(t.start, 13), rEnd].sort()[0]) : null;
+    // Störfaktoren: andere ausgeführte Änderungen am selben Artikel von 7 Tagen vorher bis Ende Nachher-Fenster, andere Tests
+    const wFrom = dAdd(t.start, -7), wTo = [dAdd(t.start, 13), aEnd].sort()[0];
+    const dist = (CH || []).filter(c => c.product === t.product && c.status === 'executed' && (c.ts || '').slice(0, 10) >= wFrom && (c.ts || '').slice(0, 10) <= wTo);
+    const other = TESTS.filter(o => o.id !== t.id && o.product === t.product && o.start <= wTo && (o.end || '9999') >= wFrom);
+    const rows = [
+      t.variant ? ['Preis ' + t.variant + ' (Ø)', 'var_price', fmtEur, null] : null,
+      t.variant ? ['Stück/Tag ' + t.variant, 'var_units', v => v == null ? '–' : v.toLocaleString('de-DE', { maximumFractionDigits: 1 }), false] : null,
+      ['Stück/Tag alle Varianten', 'units', v => v == null ? '–' : v.toLocaleString('de-DE', { maximumFractionDigits: 1 }), false],
+      ['Anteil Vorteilspacks (Stück)', 'pack_share', fmtPct, false],
+      ['Umsatz/Tag', 'sales', fmtEur, false],
+      ['Sitzungen/Tag', 'sessions', v => v == null ? '–' : v.toLocaleString('de-DE', { maximumFractionDigits: 0 }), false],
+      ['Conversion', 'cvr', fmtPct, false],
+      ['Werbekosten/Tag', 'ads', fmtEur, true],
+      ['TACOS', 'tacos', fmtPct, true],
+      ['Deckungsbeitrag nach Werbung/Tag', 'db', fmtEur, false],
+    ].filter(Boolean);
+    const cell = (m, k, f) => `<td class="num">${m ? f(m[k]) : '–'}</td>`;
+    const prelim = a7.n_var < 7, dstyle = prelim ? ' style="opacity:.45"' : '';
+    let tb = rows.map(([lab, k, f, lb]) => `<tr><td>${lab}</td>${cell(bef, k, f)}${cell(a7, k, f)}<td class="num"${dstyle}>${lb === null ? '' : tDelta(bef[k], a7[k], lb)}</td>${a14 ? cell(a14, k, f) + `<td class="num">${lb === null ? '' : tDelta(bef[k], a14[k], lb)}</td>` : ''}</tr>`).join('');
+    tb += kws.map((k, i) => `<tr><td>Ø Rang „${esc(k)}“ (1er, organisch)</td><td class="num">${bef.ranks[i] == null ? '–' : bef.ranks[i].toFixed(1)}</td><td class="num">${a7.ranks[i] == null ? '–' : a7.ranks[i].toFixed(1)}</td><td class="num"${dstyle}>${tDelta(bef.ranks[i], a7.ranks[i], true, true)}</td>${a14 ? `<td class="num">${a14.ranks[i] == null ? '–' : a14.ranks[i].toFixed(1)}</td><td class="num">${tDelta(bef.ranks[i], a14.ranks[i], true, true)}</td>` : ''}</tr>`).join('');
+    // automatischer Hinweis
+    let auto;
+    if (a7.n_var < 7) auto = `Läuft seit ${runDays} Tag${runDays === 1 ? '' : 'en'}, Verkaufsdaten bis ${fmtD(last)} (Amazon liefert ~2 Tage verzögert). Erste Auswertung, sobald 7 volle Tage da sind.`;
+    else {
+      const d = a7.db != null && bef.db != null ? (a7.db - bef.db) / Math.abs(bef.db || 1) * 100 : null;
+      const res = d == null ? 'Deckungsbeitrag nicht berechenbar' : d > 5 ? 'lohnt sich (Deckungsbeitrag/Tag ' + d.toFixed(0) + ' %)' : d < -5 ? 'lohnt sich nicht (Deckungsbeitrag/Tag ' + d.toFixed(0) + ' %)' : 'kein klarer Unterschied (Deckungsbeitrag/Tag ' + (d > 0 ? '+' : '') + d.toFixed(0) + ' %)';
+      auto = (dist.length || other.length ? '<b>Nicht eindeutig:</b> ' + (dist.length + other.length) + ' andere Änderung(en) im Zeitraum. Tendenz: ' : '<b>Tendenz nach 7 Tagen:</b> ') + res + '.';
+    }
+    const stCol = t.status === 'läuft' ? '#f90' : t.status === 'abgeschlossen' ? 'var(--green)' : 'var(--muted)';
+    h += `<details class="sec" open><summary><h2><span class="brt">▸</span>${esc(t.title)} <span class="hint">${esc(pname(t.product))}${t.variant ? ' · ' + esc(t.variant) : ''} · ${esc(t.kind || '')} · ab ${fmtD(t.start)}${t.end ? ' bis ' + fmtD(t.end) : ''}</span> <span class="chg" style="background:none;border:1px solid ${stCol};color:${stCol}">${esc(t.status)}</span></h2></summary><div style="padding:0 14px 14px">
+      <div class="muted" style="font-size:13px;margin-bottom:8px">${t.before || t.after ? `<b>Änderung:</b> ${esc(t.before)} → ${esc(t.after)}` : ''}${t.expected ? ` · <b>Erwartung:</b> ${esc(t.expected)}` : ''}</div>
+      <div class="tw"><table><tr><th>Kennzahl</th><th class="num">vorher<br><span class="hint">${fmtD(dAdd(t.start, -7))}–${fmtD(dAdd(t.start, -1))}</span></th><th class="num">nachher 7 T.<br><span class="hint">${fmtD(t.start)}–${fmtD([dAdd(t.start, 6), aEnd].sort()[0])}${prelim ? ' · bisher ' + a7.n_var + ' T. Verkaufsdaten' : ''}</span></th><th class="num">Δ${prelim ? '<br><span class="hint">vorläufig</span>' : ''}</th>${a14 ? `<th class="num">nachher 14 T.</th><th class="num">Δ</th>` : ''}</tr>${tb}</table></div>
+      <div class="reco" style="margin-top:10px;border-left-color:${stCol}">${auto}${t.verdict ? `<div style="margin-top:6px"><b>Fazit:</b> ${esc(t.verdict)}</div>` : ''}</div>
+      ${dist.length || other.length ? `<div style="font-size:13px"><b>Störfaktoren im Zeitraum ${fmtD(wFrom)}–${fmtD(wTo)}:</b><ul style="margin:4px 0">${other.map(o => `<li>Anderer Test: ${esc(o.title)} (ab ${fmtD(o.start)})</li>`).join('')}${dist.slice(0, 12).map(c => { const v = x => x == null ? '' : typeof x === 'object' ? 'neu angelegt' : String(x); return `<li>${esc(c.at)} · ${esc(c.label || (c.type === 'create_exact' ? 'Neue Exact-Kampagne' : c.type))}${c.campaign ? ' · ' + esc(c.campaign) : ''}: ${c.previous != null && typeof c.previous !== 'object' ? esc(v(c.previous)) + ' → ' : ''}${esc(v(c.value))}</li>`; }).join('')}${dist.length > 12 ? `<li>… und ${dist.length - 12} weitere</li>` : ''}</ul></div>` : ''}
+      ${t.notes ? `<div class="muted" style="font-size:13px;white-space:pre-wrap">${esc(t.notes)}</div>` : ''}
+      <div style="margin-top:8px"><button class="btn" onclick="testEdit('${t.id}')">Bearbeiten</button> <button class="btn" onclick="testDel('${t.id}')">Löschen</button></div>
+    </div></details>`;
+  }
+  // Formular
+  const e = TEST_EDIT ? (TESTS.find(x => x.id === TEST_EDIT) || {}) : {};
+  const vlab = k => ((UC.products || {})[k] || { asins: [] }).asins.map(a => a[1]);
+  const pk = e.product || prods[0].key;
+  h += `<details class="sec" ${TEST_EDIT ? 'open' : ''} id="tform"><summary><h2><span class="brt">▸</span>${TEST_EDIT ? 'Test bearbeiten' : '＋ Neuen Test anlegen'}</h2></summary><div style="padding:0 14px 14px;display:grid;grid-template-columns:160px 1fr;gap:8px;align-items:center;font-size:13px">
+    <label>Titel</label><input id="tf_title" value="${esc(e.title || '')}" placeholder="z. B. Preiserhöhung Kamin 1er">
+    <label>Artikel</label><select id="tf_product" onchange="document.getElementById('tf_variant').innerHTML='<option value=&quot;&quot;>– alle –</option>'+(((UC.products||{})[this.value]||{asins:[]}).asins.map(a=>'<option>'+a[1]+'</option>').join(''))">${prods.map(p => `<option value="${p.key}" ${p.key === pk ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>
+    <label>Variante</label><select id="tf_variant"><option value="">– alle –</option>${vlab(pk).map(l => `<option ${l === e.variant ? 'selected' : ''}>${l}</option>`).join('')}</select>
+    <label>Art</label><select id="tf_kind">${['Preis', 'Bestand / nicht lieferbar', 'Angebot / Coupon', 'Werbung', 'Listing (Bilder, Titel …)', 'Sonstiges'].map(k => `<option ${k === e.kind ? 'selected' : ''}>${k}</option>`).join('')}</select>
+    <label>Vorher → nachher</label><div><input id="tf_before" style="width:120px" value="${esc(e.before || '')}" placeholder="11,95 €"> → <input id="tf_after" style="width:120px" value="${esc(e.after || '')}" placeholder="12,99 €"></div>
+    <label>Start / Ende</label><div><input id="tf_start" type="date" value="${esc(e.start || new Date().toISOString().slice(0, 10))}"> bis <input id="tf_end" type="date" value="${esc(e.end || '')}"> <span class="hint">Ende leer = läuft noch</span></div>
+    <label>Keywords für Rang</label><input id="tf_keywords" value="${esc(e.keywords || '')}" placeholder="leer = die 3 Hauptkeywords des Artikels, sonst mit Komma trennen">
+    <label>Erwartung</label><input id="tf_expected" value="${esc(e.expected || '')}" placeholder="z. B. Marge +1 €/Stück, Absatz max. −10 %">
+    <label>Status</label><select id="tf_status">${['läuft', 'abgeschlossen', 'verworfen'].map(s => `<option ${s === (e.status || 'läuft') ? 'selected' : ''}>${s}</option>`).join('')}</select>
+    <label>Fazit</label><input id="tf_verdict" value="${esc(e.verdict || '')}" placeholder="nach Abschluss ausfüllen">
+    <label>Notizen</label><textarea id="tf_notes" rows="3">${esc(e.notes || '')}</textarea>
+    <span></span><div><button class="btn ok" onclick="testSave()">Speichern</button>${TEST_EDIT ? ` <button class="btn" onclick="TEST_EDIT=null;renderTests()">Abbrechen</button>` : ''}</div>
+  </div></details>`;
+  panel.innerHTML = h;
+}
+function testEdit(id) { TEST_EDIT = id; renderTests().then(() => document.getElementById('tform').scrollIntoView({ behavior: 'smooth' })); }
+async function testSave() {
+  const g = k => document.getElementById('tf_' + k).value;
+  const test = { id: TEST_EDIT || '', title: g('title'), product: g('product'), variant: g('variant'), kind: g('kind'), before: g('before'), after: g('after'),
+    start: g('start'), end: g('end'), keywords: g('keywords'), expected: g('expected'), status: g('status'), verdict: g('verdict'), notes: g('notes') };
+  try {
+    const r = await (await fetch('api.php', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'tests_save', test }) })).json();
+    if (!r.ok) return renderTests({ ok: false, text: r.error || 'Speichern fehlgeschlagen' });
+    TEST_EDIT = null; TESTS = r.tests; renderTests({ ok: true, text: 'Test gespeichert.' });
+  } catch (e) { renderTests({ ok: false, text: 'Server nicht erreichbar' }); }
+}
+async function testDel(id) {
+  const t = TESTS.find(x => x.id === id); if (!confirm('Test „' + (t ? t.title : id) + '“ löschen?')) return;
+  const r = await (await fetch('api.php', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'tests_delete', id }) })).json();
+  TESTS = r.tests || TESTS; renderTests({ ok: true, text: 'Test gelöscht.' });
 }
 
 // ---------- Nachtregel (Ersatz für Scale-Insights-Dayparting; ausgeführt von cron/nightrule.php alle 15 Min) ----------
@@ -475,7 +623,7 @@ const PL_ST = { LEGACY_FOR_SALES: 'Dynamisch – nur senken', AUTO_FOR_SALES: 'D
 const PL_SH = { LEGACY_FOR_SALES: '↓', AUTO_FOR_SALES: '↕', MANUAL: 'fest' };
 function loadPL() {
   if (!PLLOAD) PLLOAD = fetch('api.php?action=placements&ts=' + Date.now()).then(r => r.json()).then(r => {
-    if (r.ok) { PLMAP = {}; r.campaigns.forEach(c => PLMAP[c.campaign_id] = c); if (current !== 'nightrule' && current !== 'rules' && DATA) show(current); }
+    if (r.ok) { PLMAP = {}; r.campaigns.forEach(c => PLMAP[c.campaign_id] = c); if (current !== 'nightrule' && current !== 'rules' && current !== 'tests' && DATA) show(current); }
   }).catch(() => {});
   return PLLOAD;
 }
@@ -538,6 +686,7 @@ function show(key) {
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('active', b.dataset.k === key));
   if (key === 'nightrule') { renderNR(); return; }
   if (key === 'rules') { renderBR(); return; }
+  if (key === 'tests') { renderTests(); return; }
   loadPL();
   const p = DATA.products.find(x => x.key === key);
   LOGSETS = [];

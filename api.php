@@ -309,18 +309,46 @@ function pl_save(array $in): array {
     return $after;
 }
 
+// ---------- Tests (Preisänderungen u. ä., Tab „🧪 Tests“; nur auf dem Server, nicht im Cloud-Abgleich) ----------
+function tests_path(): string { $d = __DIR__ . '/state'; if (!is_dir($d)) mkdir($d, 0775, true); return $d . '/tests.json'; }
+function tests_read(): array { $p = tests_path(); return is_file($p) ? (json_decode((string)file_get_contents($p), true) ?: []) : []; }
+function tests_save(array $in): array {
+    $t = $in['test'] ?? null; if (!is_array($t)) fail('Test fehlt');
+    $str = fn($k, $n = 300) => mb_substr(trim(strip_tags((string)($t[$k] ?? ''))), 0, $n);
+    $row = ['id' => preg_match('/^[a-z0-9-]{4,40}$/', (string)($t['id'] ?? '')) ? (string)$t['id'] : 't' . date('ymdHis') . substr(md5(uniqid('', true)), 0, 4),
+            'title' => $str('title', 120), 'product' => $str('product', 20), 'variant' => $str('variant', 20), 'kind' => $str('kind', 30),
+            'before' => $str('before', 60), 'after' => $str('after', 60), 'start' => $str('start', 10), 'end' => $str('end', 10),
+            'expected' => $str('expected', 400), 'notes' => $str('notes', 1500), 'keywords' => $str('keywords', 300),
+            'status' => in_array($t['status'] ?? '', ['läuft', 'abgeschlossen', 'verworfen'], true) ? $t['status'] : 'läuft',
+            'verdict' => $str('verdict', 600)];
+    if ($row['title'] === '' || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $row['start'])) fail('Titel und Startdatum (JJJJ-MM-TT) sind nötig');
+    if ($row['end'] !== '' && !preg_match('/^\d{4}-\d{2}-\d{2}$/', $row['end'])) fail('Enddatum bitte als JJJJ-MM-TT');
+    $all = tests_read(); $found = false;
+    foreach ($all as $i => $x) if (($x['id'] ?? '') === $row['id']) { $row['created'] = $x['created'] ?? date('c'); $all[$i] = $row; $found = true; }
+    if (!$found) { $row['created'] = date('c'); $all[] = $row; }
+    file_put_contents(tests_path(), json_encode(array_values($all), JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT), LOCK_EX);
+    return $all;
+}
+
 // ---------- Routing ----------
 if ($_SERVER['REQUEST_METHOD'] === 'GET') {
     if (($_GET['action'] ?? '') === 'state') out(['ok' => true, 'log' => log_read()]);
     if (($_GET['action'] ?? '') === 'changes') out(['ok' => true, 'changes' => changes()]);
     if (($_GET['action'] ?? '') === 'nightrule') out(nr_view());
     if (($_GET['action'] ?? '') === 'placements') out(pl_view());
+    if (($_GET['action'] ?? '') === 'tests') out(['ok' => true, 'tests' => tests_read()]);
     fail('Unbekannte Anfrage');
 }
 $in = json_decode((string)file_get_contents('php://input'), true) ?: [];
 $op = $in['action'] ?? ''; $id = (string)($in['id'] ?? '');
 if ($op === 'nightrule_save') { nr_save($in); out(nr_view()); }
 if ($op === 'placement_save') out(['ok' => true, 'campaign' => pl_save($in)]);
+if ($op === 'tests_save') out(['ok' => true, 'tests' => tests_save($in)]);
+if ($op === 'tests_delete') {
+    $all = array_values(array_filter(tests_read(), fn($x) => ($x['id'] ?? '') !== $id));
+    file_put_contents(tests_path(), json_encode($all, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT), LOCK_EX);
+    out(['ok' => true, 'tests' => $all]);
+}
 $a = find_action($id);
 $log = log_read()[$id] ?? [];
 
