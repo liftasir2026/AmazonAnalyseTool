@@ -28,3 +28,6 @@ Arbeitsordner: <Repo-Ordner>
 4. Hochladen (nur today.json, über HTTPS): python3 -c "import deploy; deploy.https_put('today.json')"
 
 5. Kurze Zusammenfassung auf Deutsch (Lif, Du-Form), je Artikel eine Zeile: Umsatz heute, Werbekosten heute (Amazon), Gewinn heute, Woche inkl. heute und Prognose bis Sonntag gegen die Wochenziele Gewinn > 250 € und Umsatz > 2.500 €. Auffälligkeiten nennen (z. B. Werbekosten heute höher als der Gewinn vor Werbung, ACOS heute weit über der Gewinnschwelle laut data/latest.json products[].break_even_acos, Prognose verfehlt das Ziel). Hinweis: Amazon ordnet Werbeumsätze des laufenden Tages erst verzögert zu; der Werbe-ACOS von heute wirkt daher zu hoch.
+
+6. Einmalige Zusatzprüfung (von Lif am 14.12. freigegeben, bis der Tausch erledigt ist): python3 video_swap_check.py
+   Das Skript pausiert die alte Kamin-Video-Anzeige mit dem 2er nur dann, wenn die neue Video-Anzeige mit dem 3er von Amazon freigegeben ist. Sonst ändert es nichts. Seine eine Ergebniszeile unverändert ans Ende der Zusammenfassung setzen. Sonst nichts an Kampagnen ändern.
