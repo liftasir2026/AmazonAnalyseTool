@@ -92,7 +92,8 @@ function changes(): array {
             $days[$m[1]] = $idx;
         }
         $a = $days[$m[1]][$id] ?? null;
-        if (!$a && str_ends_with((string)$id, '-st') && ($b = $days[$m[1]][substr((string)$id, 0, -3)] ?? null)) $a = ['type' => 'campaign_state', 'label' => 'Kampagnenstatus'] + $b;
+        if (!$a && preg_match('/^(.+)-st(?:-([kt])(\d+))?$/', (string)$id, $ms) && ($b = $days[$m[1]][$ms[1]] ?? null))
+            $a = ['type' => 'campaign_state', 'label' => empty($ms[2]) ? 'Kampagnenstatus' : (($ms[2] === 'k' ? 'Keyword ' : 'Target ') . $ms[3] . ' an/aus')] + $b;
         if (!$a) continue;
         foreach ($l['history'] ?? [] as $h) {
             if (!in_array($h['status'] ?? '', ['executed', 'undone', 'drift'], true)) continue;
@@ -452,8 +453,32 @@ if ($op === 'toggle') {
         $r = ads('PUT', $path, $media, [$key => [$obj]]);
         if (!empty($r[$key]['error'])) fail('Amazon hat abgelehnt: ' . json_encode($r[$key]['error'], JSON_UNESCAPED_UNICODE), 502);
     };
+    $kid = preg_replace('/\D/', '', (string)($in['keyword_id'] ?? '')); $tid = preg_replace('/\D/', '', (string)($in['target_id'] ?? ''));
+    // Zeile mit Keyword/Target: nur dieses Keyword/Target schalten, nie die ganze Kampagne pausieren
+    if ($kid !== '' || $tid !== '') {
+        if ($kid !== '') {
+            $o = ads('POST', '/sp/keywords/list', MEDIA['keyword'], ['keywordIdFilter' => ['include' => [$kid]], 'stateFilter' => ['include' => ['ENABLED', 'PAUSED', 'ARCHIVED']]])['keywords'][0] ?? null;
+            $what = 'Keyword'; $path = '/sp/keywords'; $media = MEDIA['keyword']; $key = 'keywords'; $idf = ['keywordId' => $kid]; $rid = 'k' . $kid;
+        } else {
+            $o = ads('POST', '/sp/targets/list', MEDIA['target'], ['targetIdFilter' => ['include' => [$tid]], 'stateFilter' => ['include' => ['ENABLED', 'PAUSED', 'ARCHIVED']]])['targetingClauses'][0] ?? null;
+            $what = 'Target'; $path = '/sp/targets'; $media = MEDIA['target']; $key = 'targetingClauses'; $idf = ['targetId' => $tid]; $rid = 't' . $tid;
+        }
+        if (!$o || (string)$o['campaignId'] !== $cid) fail($what . ' gehört nicht zu dieser Kampagne');
+        $prevT = strtolower((string)$o['state']);
+        if ($prevT === 'archived') fail($what . ' ist archiviert und kann nicht mehr eingeschaltet werden');
+        if ($prevT !== $v) { $put($path, $media, $key, $idf + ['state' => strtoupper($v)]); $done[] = $what; }
+        if ($v === 'enabled') {   // läuft nur, wenn Anzeigengruppe und Kampagne auch an sind
+            $g = ads('POST', '/sp/adGroups/list', MEDIA_ADG, ['adGroupIdFilter' => ['include' => [(string)$o['adGroupId']]]])['adGroups'][0] ?? null;
+            if ($g && strtoupper($g['state']) === 'PAUSED') { $put('/sp/adGroups', MEDIA_ADG, 'adGroups', ['adGroupId' => (string)$o['adGroupId'], 'state' => 'ENABLED']); $done[] = 'Anzeigengruppe'; }
+            if ($prev === 'paused') { $put('/sp/campaigns', MEDIA['campaign'], 'campaigns', ['campaignId' => $cid, 'state' => 'ENABLED']); $done[] = 'Kampagne'; }
+        }
+        $msg = $done ? implode(', ', $done) . ($v === 'enabled' ? ' eingeschaltet' : ' pausiert') : ($v === 'enabled' ? 'war schon aktiv' : 'war schon pausiert');
+        $entry = log_write($id . '-st-' . $rid, ['status' => 'executed', 'value' => $v, 'previous' => $prevT, 'message' => $msg]);
+        if ($v === 'enabled' && $prev === 'paused') log_write($id . '-st', ['status' => 'executed', 'value' => 'enabled', 'previous' => 'paused', 'message' => 'Kampagne eingeschaltet (mit ' . $what . ')']);
+        out(['ok' => true, 'entry' => $entry]);
+    }
     if ($v === 'enabled') {
-        $agid = null; $kid = preg_replace('/\D/', '', (string)($in['keyword_id'] ?? '')); $tid = preg_replace('/\D/', '', (string)($in['target_id'] ?? ''));
+        $agid = null;
         if ($kid !== '') {
             $k = ads('POST', '/sp/keywords/list', MEDIA['keyword'], ['keywordIdFilter' => ['include' => [$kid]]])['keywords'][0] ?? null;
             if (!$k || (string)$k['campaignId'] !== $cid) fail('Keyword gehört nicht zu dieser Kampagne');

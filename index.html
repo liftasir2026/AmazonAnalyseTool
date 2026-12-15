@@ -272,7 +272,7 @@ let OFF_OPEN = new Set(); try { OFF_OPEN = new Set(JSON.parse(localStorage.getIt
 function isOff(p, c) {
   const m = (p.campaign_meta || {})[c.campaign_id];
   const on0 = c.on != null ? c.on : m ? m.state === 'enabled' : null;
-  return on0 == null ? false : campState(p, c.campaign_id, on0, c.off_reason)[0] === false;
+  return on0 == null ? false : campState(p, c.campaign_id, on0, c.off_reason, c.keyword_id, '')[0] === false;
 }
 const offCount = (p, rows) => rows.filter(c => isOff(p, c)).length;
 const offSort = (p, rows) => rows.slice().sort((a, b) => isOff(p, a) - isOff(p, b));
@@ -297,21 +297,28 @@ function campHtml(p, cid, name) {
   return `${pill} <span>${esc(nm)}</span> <button class="ren" title="Kampagnennamen ändern" onclick="renameCamp('${m.action_id}', this)">✎</button>${plBtn(cid)}${l.status === 'executed' && l.history ? ` <button class="ren" title="Alten Namen wiederherstellen" onclick="undoName('${m.action_id}')">↺</button>` : ''}`;
 }
 /* Kampagne an/aus: Zustand aus der Tagesdatei, überschrieben durch eine Umschaltung im Tool (Protokoll <aid>-st) */
-function campState(p, cid, on0, reason0) {
-  const m = (p.campaign_meta || {})[cid]; const l = m && LOG[m.action_id + '-st'];
+function campState(p, cid, on0, reason0, kid, tid) {
+  const m = (p.campaign_meta || {})[cid];
+  const lr = m && (kid || tid) && LOG[m.action_id + '-st-' + (kid ? 'k' + kid : 't' + tid)];
+  if (lr && lr.status === 'executed') return lr.value === 'enabled' ? [true, ''] : [false, (kid ? 'Keyword' : 'Target') + ' pausiert (im Tool, ' + lr.updated_at + ')'];
+  const l = m && LOG[m.action_id + '-st'];
   if (l && l.status === 'executed') return l.value === 'enabled' ? [true, ''] : [false, 'Kampagne pausiert (im Tool, ' + l.updated_at + ')'];
   return [on0, reason0];
 }
 function onoffBtn(p, cid, on0, reason0, kid, tid) {
   if (on0 == null) return '';
-  const [on, why] = campState(p, cid, on0, reason0); const m = (p.campaign_meta || {})[cid];
+  const [on, why] = campState(p, cid, on0, reason0, kid, tid); const m = (p.campaign_meta || {})[cid];
+  const obj = kid ? 'Keyword' : tid ? 'Target' : 'Kampagne';
   const cls = on ? 'on' : 'off', txt = on ? 'an' : 'aus';
   if (!m || /archiviert/.test(why || '')) return `<span class="onoff ${cls}" title="${esc(why || '')}">${txt}</span> `;
-  return `<button class="onoff ${cls} tgl" title="${on ? 'Klicken: Kampagne pausieren' : 'Klicken: einschalten' + (why ? ' (' + esc(why) + ')' : '')}" onclick="toggleCamp('${m.action_id}','${on ? 'paused' : 'enabled'}','${kid || ''}','${tid || ''}',this)">${txt}</button> `;
+  return `<button class="onoff ${cls} tgl" title="${on ? 'Klicken: ' + obj + ' pausieren' : 'Klicken: ' + obj + ' einschalten' + (why ? ' (' + esc(why) + ')' : '')}" onclick="toggleCamp('${m.action_id}','${on ? 'paused' : 'enabled'}','${kid || ''}','${tid || ''}',this)">${txt}</button> `;
 }
 async function toggleCamp(aid, v, kid, tid, btn) {
   const pa = DATA.products.find(x => x.key === current); const ac = (pa.actions || []).find(a => a.id === aid); const nm = ac ? ac.campaign_name : '';
-  if (!confirm(v === 'paused' ? `Kampagne „${nm}“ jetzt bei Amazon pausieren?` : `Kampagne „${nm}“ jetzt bei Amazon einschalten?` + (kid || tid ? '\n(Pausierte Anzeigengruppe und ' + (kid ? 'Keyword' : 'Target') + ' dieser Zeile werden mit eingeschaltet.)' : ''))) return;
+  const obj = kid ? 'Keyword' : tid ? 'Target' : '';
+  const q = obj ? (v === 'paused' ? `Nur dieses ${obj} in „${nm}“ bei Amazon pausieren?\n(Die Kampagne und ihre anderen Keywords/Targets laufen weiter.)` : `Dieses ${obj} in „${nm}“ bei Amazon einschalten?\n(Ist die Kampagne oder Anzeigengruppe pausiert, wird sie mit eingeschaltet.)`)
+    : (v === 'paused' ? `Ganze Kampagne „${nm}“ jetzt bei Amazon pausieren?` : `Kampagne „${nm}“ jetzt bei Amazon einschalten?`);
+  if (!confirm(q)) return;
   btn.disabled = true; btn.textContent = '…';
   try {
     const r = await (await fetch('api.php', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'toggle', id: aid, value: v, keyword_id: kid, target_id: tid }) })).json();
@@ -1106,7 +1113,7 @@ function render(p) {
     const cs = row.campaigns;
     if (cs) {
       h += `<tr class="camprow"><td colspan="${ncol}">${cs.length ? `<div class="muted" style="font-size:12px;margin:2px 0 4px">Kampagnenwerte: 7 Tage ${p.ranks.camp_window ? fmtD(p.ranks.camp_window[0]) + '–' + fmtD(p.ranks.camp_window[1]) : ''} (bis vorgestern, gestern ist wegen nachlaufender Bestellungen noch ungenau)</div><table class="ct${OFF_OPEN.has('kw:' + row.keyword) ? ' showoff' : ''}"><tr><th>Variante</th><th>Kampagne</th><th>Match</th><th class="num">Impr.</th><th class="num">Klicks</th><th class="num">CTR</th><th class="num">Ø CPC</th><th class="num">Best.</th><th class="num" title="Conversion = Bestellungen ÷ Klicks">Conv.</th><th class="num">ACOS</th><th class="num" title="Top-of-Search-Impression-Share: Anteil eurer Anzeige an allen Impressionen ganz oben auf Seite 1 für die Suchbegriffe dieses Keywords. Grün ab 30 %, gelb 10–30 %, rot unter 10 %. Klein darunter: letzter Tag mit Daten.">TOS-Anteil ⓘ</th><th class="num">Gebot</th><th></th></tr>` + offSort(p, cs).map(c => {
-        const [con, cwhy] = campState(p, c.campaign_id, c.on, c.off_reason);
+        const [con, cwhy] = campState(p, c.campaign_id, c.on, c.off_reason, c.keyword_id, '');
         const pill = onoffBtn(p, c.campaign_id, c.on, c.off_reason, c.keyword_id, '');
         const cn = campHtml(p, c.campaign_id, c.campaign).replace(/^<(span|button) class="onoff[^>]*>[^<]*<\/(span|button)> /, '');
         return `<tr class="${con === false ? 'isoff' : ''}" data-act="${c.action_id}"><td>${esc(c.variant)}</td><td>${pill}${cn}${con === false && cwhy ? `<div class="muted" style="font-size:11px">${esc(cwhy)}</div>` : ''}</td><td>${c.ad_type ? `<span class="pill" style="background:#ede7f6;color:#4527a0;font-size:10px;padding:1px 5px;border-radius:8px;margin-right:4px" title="Sponsored Brands${c.ad_type === 'SBV' ? ' Video' : ''} · nur Anzeige, Gebot hier nicht änderbar">${c.ad_type === 'SBV' ? 'SB-Video' : 'SB'}</span>` : ''}${esc(c.match)}${c.similar ? `<div class="muted" style="font-size:11px">als „${esc(c.keyword_text)}“</div>` : ''}</td>
@@ -1159,7 +1166,7 @@ function render(p) {
     : `<span class="muted" style="font-size:11px">Auto</span> <b>${esc(t.name)}</b>`;
   const tTable = (rows, title, hint) => `<div><h3 style="margin:14px 0 6px">${title} <span class="hint">${hint}</span></h3><div class="tw"><table><tr><th>Keyword / Target</th><th class="num">Impr.</th><th class="num">Klicks</th><th class="num">CTR</th><th class="num">Ø CPC</th><th class="num">Kosten</th><th class="num">Best.</th><th class="num">ACOS</th><th class="num">Conv.</th><th class="num">Gebot</th><th></th></tr>` +
     ((rows || []).map(t => {
-      const [ton, twhy] = campState(p, t.campaign_id, t.on, t.off_reason); const off = ton === false; t = Object.assign({}, t, { off_reason: twhy });
+      const [ton, twhy] = campState(p, t.campaign_id, t.on, t.off_reason, t.kind === 'keyword' ? t.entity_id : '', t.kind && t.kind !== 'keyword' ? t.entity_id : ''); const off = ton === false; t = Object.assign({}, t, { off_reason: twhy });
       const st = onoffBtn(p, t.campaign_id, t.on, t.off_reason, t.kind === 'keyword' ? t.entity_id : '', t.kind && t.kind !== 'keyword' ? t.entity_id : '');
       const camp = t.campaign_id && (p.campaign_meta || {})[t.campaign_id] ? campHtml(p, t.campaign_id, t.campaign).replace(/^<(span|button) class="onoff[^>]*>[^<]*<\/(span|button)> /, '') : esc(t.campaign || '');
       return `<tr class="${off ? 'isoff' : ''}" ${t.action_id ? `data-act="${t.action_id}"` : ''}><td class="wrap">${st}${tWhat(t)}<div style="font-size:11px;margin-top:1px">beworben: <b>${esc(p.name)}${t.variant ? ' ' + esc(t.variant) : ''}</b></div><div class="muted" style="font-size:11px">${camp}${off && t.off_reason ? ' · ' + esc(t.off_reason) : ''}</div></td>
