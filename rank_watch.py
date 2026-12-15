@@ -81,7 +81,7 @@ def main():
                              f"Achtung, die Aktion „{clash.get('label')}“ schlägt gerade {de(clash['old_value'])} → {de(clash['new_value'])} € vor; nicht beides umsetzen.")
                 elif new > x['bid']:
                     n += 1
-                    act = {'id': f"{today}-{p['key']}-rk{n}", 'type': 'keyword_bid', 'entity_id': x['keyword_id'],
+                    act = {'id': f"{today}-{p['key']}-rk{n}", 'type': 'sb_keyword_bid' if x.get('ad_type') else 'keyword_bid', 'entity_id': x['keyword_id'],
                            'campaign_id': x['campaign_id'], 'label': f"{x['keyword_text']} [exact]", 'campaign_name': x['campaign'],
                            'old_value': round(x['bid'], 2), 'new_value': new,
                            'reason': f"Organisch {'aus den Top 5 gefallen' if kind == 'fell' else 'knapp hinter den Top 5'} (heute {pos_txt(best)}); "
@@ -96,7 +96,7 @@ def main():
                          f"oder eine weitere Kampagne für eine Variante mit besserer Marge.")
             elif exact:
                 x = exact[0]
-                if x['off_reason'] == 'Keyword pausiert' and x['keyword_id'] not in other:
+                if x['off_reason'] == 'Keyword pausiert' and x['keyword_id'] not in other and not x.get('ad_type'):
                     n += 1
                     act = {'id': f"{today}-{p['key']}-rk{n}", 'type': 'keyword_state', 'entity_id': x['keyword_id'],
                            'campaign_id': x['campaign_id'], 'label': f"{x['keyword_text']} [exact]", 'campaign_name': x['campaign'],
