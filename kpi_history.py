@@ -64,6 +64,7 @@ def main():
                             vrk.setdefault(lab, {}).setdefault(row['keyword'], {})[dt] = v
             if rows:
                 h.setdefault('top5', {})[day] = {'n': sum(1 for r in rows if top_pos(r) is not None and top_pos(r) <= 5), 'total': len(rows)}
+                h.setdefault('top10', {})[day] = {'n': sum(1 for r in rows if top_pos(r) is not None and top_pos(r) <= 10), 'total': len(rows)}
             for pk in ('7', 'pw'):  # rollierende 7 Tage und volle Vorwoche Mo–So (Schlüssel = Enddatum)
                 pf = (p.get('profit') or {}).get(pk) or {}
                 if pf.get('to') and pf.get('net') is not None:

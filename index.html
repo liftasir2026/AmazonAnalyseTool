@@ -802,6 +802,7 @@ let HIST = null, TODAY = null, LIVE = null, LIVE_T = null, DAY = 'latest';
 const KPI = {
   bsr: { l: 'BSR', f: fmtInt, better: 'down', rel: true },
   top5: { l: 'Top-10-Keywords in den Top 5', f: v => fmtInt(v), better: 'up', cnt: true },
+  top10: { l: 'Top-10-Keywords in den Top 10', f: v => fmtInt(v), better: 'up', cnt: true },
   profit: { l: 'Gewinn je Woche (operativ)', f: fmtEur, better: 'up', abs: true, sum: true, goal: () => GOAL.profit7 },
   sales: { l: 'Umsatz je Woche (alle Varianten)', f: fmtEur, better: 'up', rel: true, sum: true, goal: () => GOAL.sales },
   units: { l: 'Einheiten je Woche (alle Varianten)', f: fmtInt, better: 'up', rel: true, sum: true },
@@ -823,7 +824,7 @@ function snapNear(map, iso, tol = 2) {
   return null;
 }
 const topPos = row => { const v = [row.organic ? row.organic[row.organic.length - 1] : null, ...Object.values(row.variants || {}).map(x => (x.organic || []).slice(-1)[0])].filter(x => x != null); return v.length ? Math.min(...v) : null; };
-function top5Now(p) { const rows = (p.ranks && p.ranks.rows) || []; const inn = rows.filter(r => { const t = topPos(r); return t != null && t <= 5; }); return { n: rows.length ? inn.length : null, total: rows.length, kws: inn.map(r => r.keyword) }; }
+function top5Now(p, lim = 5) { const rows = (p.ranks && p.ranks.rows) || []; const inn = rows.filter(r => { const t = topPos(r); return t != null && t <= lim; }); return { n: rows.length ? inn.length : null, total: rows.length, kws: inn.map(r => r.keyword) }; }
 const aggR = (daily, from, to) => { const rows = daily.filter(d => d.date >= from && d.date <= to); return rows.length ? Object.assign(agg(rows, rows.length), { n: rows.length }) : null; };
 const ratios = a => a ? { acos: a.acos, ad_share: a.ad_share, ad_cvr: a.ad_cvr, org_cvr: a.org_cvr } : {};
 const sums = a => a ? { units: a.units, sales: a.sales } : {};
@@ -838,10 +839,10 @@ function weekModel(p) {
   if (rT < M) { rF = isoAdd(M, -7); rT = isoAdd(M, -1); rPrev = true; }
   const cur = aggR(daily, M, G), curR = aggR(daily, rF, rT);
   const pvS = aggR(daily, isoAdd(M, -7), isoAdd(G, -7)), pvR = rPrev ? aggR(daily, isoAdd(rF, -7), isoAdd(rT, -7)) : aggR(daily, isoAdd(rF, -7), isoAdd(rT, -7));
-  const pf = p.profit || {}, T5 = top5Now(p);
-  const CV = Object.assign(sums(cur), ratios(curR), { bsr: p.kpis ? p.kpis.bsr_main : null, top5: T5.n, profit: pfIf(pf.w, M, G) });
+  const pf = p.profit || {}, T5 = top5Now(p), T10 = top5Now(p, 10);
+  const CV = Object.assign(sums(cur), ratios(curR), { bsr: p.kpis ? p.kpis.bsr_main : null, top5: T5.n, top10: T10.n, profit: pfIf(pf.w, M, G) });
   const PV = Object.assign(sums(pvS), ratios(pvR), {
-    bsr: h ? snapNear(h.bsr, isoAdd(G, -6), 1) : null, top5: h && h.top5 ? (snapNear(h.top5, isoAdd(G, -6), 1) || {}).n : null,
+    bsr: h ? snapNear(h.bsr, isoAdd(G, -6), 1) : null, top5: h && h.top5 ? (snapNear(h.top5, isoAdd(G, -6), 1) || {}).n : null, top10: h && h.top10 ? (snapNear(h.top10, isoAdd(G, -6), 1) || {}).n : null,
     profit: pfIf(pf.pwd, isoAdd(M, -7), isoAdd(G, -7)) });
   // Prognose bis Sonntag: Stand + Tagesschnitt der letzten 14 Tage × Resttage
   const r14 = aggR(daily, isoAdd(G, -13), G), d14 = r14 ? r14.n : 0;
@@ -852,12 +853,12 @@ function weekModel(p) {
   for (let j = 1; j <= 8; j++) {
     const f = isoAdd(M, -7 * j), t = isoAdd(f, 6), a = aggR(daily, f, t);
     if (!a || a.n < 6) break;
-    const pr = h && h.profit7 ? h.profit7[t] : null, t5 = h && h.top5 ? snapNear(h.top5, isoAdd(t, 1), 1) : null;
+    const pr = h && h.profit7 ? h.profit7[t] : null, t5 = h && h.top5 ? snapNear(h.top5, isoAdd(t, 1), 1) : null, t10 = h && h.top10 ? snapNear(h.top10, isoAdd(t, 1), 1) : null;
     series.unshift(Object.assign({ from: f, to: t, main_only: daily.some(d => d.date >= f && d.date <= t && d.main_only) }, sums(a), ratios(a),
-      { bsr: h ? snapNear(h.bsr, isoAdd(t, 1), 1) : null, top5: t5 ? t5.n : null, profit: pr ? pr.net : null }));
+      { bsr: h ? snapNear(h.bsr, isoAdd(t, 1), 1) : null, top5: t5 ? t5.n : null, top10: t10 ? t10.n : null, profit: pr ? pr.net : null }));
   }
   const last = Object.assign({ from: M, to: n === 7 ? G : S, cur: true, fc: n < 7 }, rPrev ? {} : ratios(curR),
-    { bsr: CV.bsr, top5: CV.top5, units: n < 7 ? FC.units : CV.units, sales: n < 7 ? FC.sales : CV.sales, profit: n < 7 ? FC.profit : CV.profit });
+    { bsr: CV.bsr, top5: CV.top5, top10: CV.top10, units: n < 7 ? FC.units : CV.units, sales: n < 7 ? FC.sales : CV.sales, profit: n < 7 ? FC.profit : CV.profit });
   series.push(last);
   return { G, M, S, n, rest, rF, rT, rPrev, cur, curR, CV, PV, FC, series, kw: isoWeek(G), pvLabel: wdr(isoAdd(M, -7), isoAdd(G, -7)) };
 }
@@ -1011,15 +1012,18 @@ function render(p) {
   const prow = (label, f, cls, sub) => `<tr><td>${label}${sub ? `<div class="muted" style="font-size:11px">${sub}</div>` : ''}</td>${PK.map(k => { const q = pf[k], mc = k === 'm' ? 'mcol' : ''; return q ? `<td class="num ${mc} ${cls ? cls(q) : ''}">${f(q)}</td>` : `<td class="num ${mc} muted">–</td>`; }).join('')}</tr>`;
   const row = (label, f, cls, sub) => `<tr><td>${label}${sub ? `<div class="muted" style="font-size:11px">${sub}</div>` : ''}</td>${P.map(([, a]) => `<td class="num ${a.label ? 'mcol' : ''} ${cls ? cls(a) : ''}">${f(a)}</td>`).join('')}</tr>`;
   const WM = weekModel(p), CV = WM ? WM.CV : {}, PV = WM ? WM.PV : {}, CR = (WM && WM.curR) || {}, CU = (WM && WM.cur) || {};
-  const tr = id => trendHtml(id, CV[id], PV[id], id === 'bsr' || id === 'top5' ? 'vor 7 Tagen' : KPI[id].sum ? 'Vorwoche ' + (WM ? WM.pvLabel : '') : 'Vorwoche gleiche Tage');
+  const tr = id => trendHtml(id, CV[id], PV[id], id === 'bsr' || id === 'top5' || id === 'top10' ? 'vor 7 Tagen' : KPI[id].sum ? 'Vorwoche ' + (WM ? WM.pvLabel : '') : 'Vorwoche gleiche Tage');
   const KW = WM ? `KW ${WM.kw}` : '7 T.';
   const sumRange = WM ? `${wdr(WM.M, WM.G)} · Tag ${WM.n} von 7` : '';
   const rRange = WM ? `${wdr(WM.rF, WM.rT)}${WM.rPrev ? ' · Vorwoche (diese Woche ab Mittwoch)' : ' · ohne gestern'}` : '';
   const rKW = WM && WM.rPrev ? `KW ${isoWeek(WM.rF)}` : KW;
-  const T5 = top5Now(p), pW = CV.profit;
+  const T5 = top5Now(p), T10 = top5Now(p, 10), pW = CV.profit;
   let h = todayHtml(p) + `<div class="kpiwrap"><div class="kpis">
     <div class="kpi"><div class="l">BSR ${tlBtn('bsr')}</div><div class="v">${fmtInt(k.bsr_main)} ${tr('bsr')}</div><div class="s">${esc(k.bsr_main_cat || '')}${k.bsr_sub ? ' · #' + k.bsr_sub + ' ' + esc(k.bsr_sub_cat || '') : ''}</div>${spark(WM, 'bsr')}</div>
-    <div class="kpi"><div class="l">Top-10-Keywords in Top 5 ${tlBtn('top5')}</div><div class="v">${T5.n == null ? '–' : T5.n + ' <span style="font-size:15px;opacity:.6">/ ' + T5.total + '</span>'} ${tr('top5')}</div><div class="s">organisch Platz 1–5 heute (beste Variante)</div>${spark(WM, 'top5')}</div>
+    <div class="kpi"><div class="l">Top-10-Keywords organisch ${tlBtn('top5')}</div>
+      <div class="v" style="font-size:22px">${T5.n == null ? '–' : T5.n + ' <span style="font-size:14px;opacity:.6">/ ' + T5.total + ' in Top 5</span>'} ${tr('top5')}</div>
+      <div class="v" style="font-size:22px;margin-top:2px">${T10.n == null ? '–' : T10.n + ' <span style="font-size:14px;opacity:.6">/ ' + T10.total + ' in Top 10</span>'} ${tr('top10')} ${tlBtn('top10')}</div>
+      <div class="s">organisch heute (beste Variante)${T10.kws && T10.kws.length ? '<br>Top 10: ' + T10.kws.map(k => esc(k) + ' ' + (topPos(((p.ranks || {}).rows || []).find(r => r.keyword === k)) ?? '')).join(', ') : ''}</div>${spark(WM, 'top5')}</div>
     <div class="kpi"><div class="l">Gewinn ${KW} (operativ) ${tlBtn('profit')}</div><div class="v">${pW == null ? '–' : fmtEur(pW)} ${tr('profit')}</div><div class="s">${sumRange}${pW == null ? '<br>Sellerboard-Wochenwert kommt mit dem nächsten Tageslauf' : pf && pf.w && pf.w.margin != null ? '<br>Marge ' + fmtPct(pf.w.margin) : ''}</div>${fcHtml(WM, 'profit')}${spark(WM, 'profit')}</div>
     <div class="kpi"><div class="l">Umsatz ${KW} ${tlBtn('sales')}</div><div class="v">${fmtEur(CU.sales)} ${tr('sales')}</div><div class="s">${sumRange}${CU.ad_sales != null ? `<br>${fmtEur(CU.ad_sales)} Werbung · ${fmtEur(CU.org_sales)} organisch` : ''}</div>${fcHtml(WM, 'sales')}${spark(WM, 'sales')}</div>
     <div class="kpi"><div class="l">Einheiten ${KW} ${tlBtn('units')}</div><div class="v">${fmtInt(CU.units)} ${tr('units')}</div><div class="s">${sumRange} · alle Varianten${CU.ad_units != null ? `<br>${fmtInt(CU.ad_units)} Werbung · ${fmtInt(CU.org_units)} organisch` : ''}</div>${WM && WM.n < 7 && WM.FC.units != null ? `<div class="fcl">Prognose bis ${wday(WM.S)} ${dShort(WM.S)}: <b>~${fmtInt(Math.round(WM.FC.units))}</b></div>` : ''}${spark(WM, 'units')}</div>
