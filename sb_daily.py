@@ -53,7 +53,7 @@ def main():
             'configuration': {'adProduct': 'SPONSORED_BRANDS', 'groupBy': ['campaign'], 'reportTypeId': 'sbCampaigns',
                               'timeUnit': 'DAILY', 'format': 'GZIP_JSON',
                               'columns': ['date', 'campaignId', 'impressions', 'clicks', 'cost', 'purchases', 'sales']}}
-    rid = A.req(c, tok, 'POST', '/reporting/reports', body, 'application/vnd.createasyncreportrequest.v3+json')['reportId']
+    rid = A.create_report(c, tok, body)
 
     camps = {str(x['campaignId']): x for x in lst(c, tok, '/sb/v4/campaigns/list', SBC, 'campaigns')}
     votes = {}
@@ -70,7 +70,7 @@ def main():
     camp_key = {cid: max(v, key=v.get) for cid, v in votes.items()}
 
     rows = None
-    for _ in range(120):
+    for _ in range(180):  # bis zu ~30 Minuten
         st = A.req(c, tok, 'GET', f'/reporting/reports/{rid}')
         if st['status'] == 'COMPLETED':
             with urllib.request.urlopen(st['url'], timeout=120) as r:

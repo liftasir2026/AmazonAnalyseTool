@@ -57,6 +57,19 @@ def req(c, tok, method, path, body=None, ctype='application/json'):
             raise
 
 
+def create_report(c, tok, body):
+    """Bericht anfordern; 425 = gleicher Bericht läuft schon → dessen ID nutzen statt abzubrechen."""
+    import re
+    try:
+        return req(c, tok, 'POST', '/reporting/reports', body, 'application/vnd.createasyncreportrequest.v3+json')['reportId']
+    except urllib.error.HTTPError as e:
+        m = re.search(r'([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})', e.read().decode('utf-8', 'replace')) if e.code == 425 else None
+        if not m:
+            raise
+        print('Bericht existiert bereits, nutze', m.group(1))
+        return m.group(1)
+
+
 def main():
     out_name = 'ads_daily.json'
     if len(sys.argv) > 1 and sys.argv[1] == '--month':
@@ -77,9 +90,8 @@ def main():
             'configuration': {'adProduct': 'SPONSORED_PRODUCTS', 'groupBy': ['advertiser'], 'reportTypeId': 'spAdvertisedProduct',
                               'timeUnit': 'DAILY', 'format': 'GZIP_JSON',
                               'columns': ['date', 'advertisedAsin', 'impressions', 'clicks', 'cost', 'purchases7d', 'unitsSoldClicks7d', 'sales7d']}}
-    rep = req(c, tok, 'POST', '/reporting/reports', body, 'application/vnd.createasyncreportrequest.v3+json')
-    rid = rep['reportId']
-    for _ in range(90):  # bis zu ~15 Minuten
+    rid = create_report(c, tok, body)
+    for _ in range(180):  # bis zu ~30 Minuten
         time.sleep(10)
         st = req(c, tok, 'GET', f'/reporting/reports/{rid}')
         if st['status'] == 'COMPLETED':
