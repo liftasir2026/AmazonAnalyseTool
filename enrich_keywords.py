@@ -141,7 +141,7 @@ for p in data['products']:
     c = next((x for x in cfg['products'] if x['key'] == p['key']), None)
     if not c or not p.get('ranks'):
         continue
-    variants = {c['asin']: '1er'}
+    variants = {c['asin']: c.get('main_label', '1er')}
     for i, v in enumerate(c.get('variant_asins', [])):
         labels = c.get('variant_labels', [])
         variants[v] = labels[i] if i < len(labels) else f'Variante {i + 2}'

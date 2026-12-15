@@ -145,6 +145,12 @@
     .ct th, .ct td { padding: 3px 6px; }
     .onoff { font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 99px; vertical-align: 1px; }
     .onoff.on { background: var(--p-niedrig-bg); color: var(--p-niedrig); } button.onoff { border: 0; cursor: pointer; font-family: inherit; } button.onoff:hover { outline: 1px solid currentColor; } .onoff.off { background: var(--p-hoch-bg); color: var(--p-hoch); }
+    /* An/Aus-Schalter (klickbar) */
+    button.onoff.tgl { position: relative; width: 30px; height: 16px; padding: 0; border-radius: 8px; font-size: 0; vertical-align: -3px; margin-right: 4px; transition: background .15s; outline: 0 !important; }
+    button.onoff.tgl::after { content: ''; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.3); transition: left .15s; }
+    button.onoff.tgl.on { background: #2e7d32; } button.onoff.tgl.on::after { left: 16px; }
+    button.onoff.tgl.off { background: #b0b0b0; }
+    button.onoff.tgl:hover { filter: brightness(1.1); } button.onoff.tgl:disabled { opacity: .5; cursor: wait; }
     .ren { border: 0; background: none; cursor: pointer; color: var(--muted); font-size: 13px; padding: 0 2px; }
     .ren:hover { color: var(--text); }
     .disc { background: var(--disc-bg); border: 1px solid var(--disc-b); color: var(--disc-t); font-size: 12px; padding: 7px 10px; border-radius: 8px; margin: 6px 0; }

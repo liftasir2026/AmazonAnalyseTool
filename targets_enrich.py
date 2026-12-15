@@ -248,7 +248,7 @@ def main():
         if not pc:
             continue
         labels = pc.get('variant_labels', [])
-        variants = {pc['asin']: '1er'}
+        variants = {pc['asin']: pc.get('main_label', '1er')}
         for i, v in enumerate(pc.get('variant_asins', [])):
             variants[v] = labels[i] if i < len(labels) else f'Variante {i + 2}'
         comp = {x['asin']: x for x in p.get('competitors') or []}
