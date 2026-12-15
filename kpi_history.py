@@ -69,6 +69,14 @@ def main():
                 pf = (p.get('profit') or {}).get(pk) or {}
                 if pf.get('to') and pf.get('net') is not None:
                     h['profit7'][pf['to']] = {'net': pf['net'], 'margin': pf.get('margin'), 'from': pf.get('from'), 'sales': pf.get('sales')}
+    # nachgerechnete Wochengewinne (z. B. nach Trennung von Varianten) überschreiben die alten Tagesdatei-Werte
+    try:
+        fx = json.load(open(os.path.join(DATA, 'profit_weeks_fix.json')))
+        for key, weeks in fx.items():
+            if key in out and isinstance(weeks, dict):
+                out[key]['profit7'].update(weeks)
+    except FileNotFoundError:
+        pass
     # Varianten je Tag: alte Werte behalten, Cache (Amazon Sales & Traffic) überschreibt
     try:
         cfg = json.load(open(os.path.join(HERE, 'config.json')))

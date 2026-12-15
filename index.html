@@ -857,10 +857,10 @@ function weekModel(p) {
   const PV = Object.assign(sums(pvS), ratios(pvR), {
     bsr: h ? snapNear(h.bsr, isoAdd(G, -6), 1) : null, top5: h && h.top5 ? (snapNear(h.top5, isoAdd(G, -6), 1) || {}).n : null, top10: h && h.top10 ? (snapNear(h.top10, isoAdd(G, -6), 1) || {}).n : null,
     profit: pfIf(pf.pwd, isoAdd(M, -7), isoAdd(G, -7)) });
-  // Prognose bis Sonntag: Stand + Tagesschnitt der letzten 14 Tage × Resttage
+  // Prognose bis Sonntag: Stand + Tagesschnitt × Resttage (Gewinn: letzte 7 Tage, sonst 14; Umsatz/Stück: 14 Tage)
   const r14 = aggR(daily, isoAdd(G, -13), G), d14 = r14 ? r14.n : 0;
   const FC = { sales: cur && d14 ? cur.sales + r14.sales / d14 * rest : null, units: cur && d14 ? Math.round(cur.units + r14.units / d14 * rest) : null,
-    profit: CV.profit != null && pf['14'] ? CV.profit + pf['14'].net / 14 * rest : null };
+    profit: CV.profit != null && (pf['7'] || pf['14']) ? CV.profit + (pf['7'] ? pf['7'].net / 7 : pf['14'].net / 14) * rest : null };
   // volle Vorwochen (Mo–So) + aktuelle Woche als letzter Punkt
   const series = [];
   for (let j = 1; j <= 8; j++) {
@@ -936,7 +936,7 @@ function openTrend(id) {
         <text x="${X(i)}" y="${hgt - pb + 32}" text-anchor="${anchor}" class="tlab">${dShort(x.from)}–${dShort(x.to)}</text>`;
     }).join('');
     body = `<svg viewBox="0 0 ${w} ${hgt}" class="tchart" role="img" aria-label="Verlauf ${esc(m.l)}">${gl}<polyline points="${pts}" class="tline"/>${dots}</svg>
-      <div class="muted" style="font-size:12px;margin-top:6px">Je Punkt eine Kalenderwoche Mo–So · letzter Punkt = aktuelle Woche${m.sum ? ' (hohler Punkt = Prognose bis Sonntag aus Stand + Tagesschnitt der letzten 14 Tage)' : ' bis vorgestern'}${id === 'bsr' ? ' · BSR: Stand zum Wochenende, kleiner ist besser (Achse umgedreht)' : ''}${id === 'profit' ? ' · Gewinn aus Sellerboard, erst ab KW 47 vorhanden' : ''}${id === 'top5' ? ' · vor dem 19.11. nur 5 Keywords verfolgt' : ''}${W.some(x => x.main_only) && ['acos', 'ad_share', 'ad_cvr', 'org_cvr'].includes(id) ? ' · Wochen vor 27.11. nur mit Werbedaten der Haupt-ASIN' : ''}</div>`;
+      <div class="muted" style="font-size:12px;margin-top:6px">Je Punkt eine Kalenderwoche Mo–So · letzter Punkt = aktuelle Woche${m.sum ? ' (hohler Punkt = Prognose bis Sonntag aus Stand + Tagesschnitt; Gewinn: letzte 7 Tage, Umsatz/Stück: letzte 14 Tage)' : ' bis vorgestern'}${id === 'bsr' ? ' · BSR: Stand zum Wochenende, kleiner ist besser (Achse umgedreht)' : ''}${id === 'profit' ? ' · Gewinn aus Sellerboard, erst ab KW 47 vorhanden' : ''}${id === 'top5' ? ' · vor dem 19.11. nur 5 Keywords verfolgt' : ''}${W.some(x => x.main_only) && ['acos', 'ad_share', 'ad_cvr', 'org_cvr'].includes(id) ? ' · Wochen vor 27.11. nur mit Werbedaten der Haupt-ASIN' : ''}</div>`;
   }
   const el = document.getElementById('trendModal');
   el.querySelector('.tm-h').textContent = m.l + ' · ' + (p.name || '');
