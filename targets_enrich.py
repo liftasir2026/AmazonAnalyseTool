@@ -195,6 +195,61 @@ def recently_changed(file_date, days=3):
                     out.add(str(a['entity_id']))
     return out
 
+
+def price_num(v):
+    if v is None:
+        return None
+    if isinstance(v, (int, float)):
+        return float(v)
+    try:
+        return float(str(v).replace('€', '').replace('.', '').replace(',', '.').strip())
+    except ValueError:
+        return None
+
+
+def gr4(data, conf, all_camps, all_groups, all_pads, all_targets, file_date):
+    """GR-4: Konkurrent (price_watch in config.json) ist teurer als unser 1er → Produkt-Target des 1ers auf ihn einschalten."""
+    for p in data['products']:
+        pc = next((x for x in conf['products'] if x['key'] == p['key']), None)
+        if not pc or not pc.get('price_watch'):
+            continue
+        p['actions'] = [a for a in p.get('actions', []) if a.get('rule') != 'GR-4']
+        comp = comp_of(p)
+        ours = price_num((comp.get(pc['asin']) or {}).get('price'))
+        for w in pc['price_watch']:
+            theirs = price_num((comp.get(w['asin']) or {}).get('price'))
+            brand = w.get('brand') or w['asin']
+            if ours is None or theirs is None:
+                print(f"{p['key']} GR-4 {brand}: Preis fehlt (wir {ours}, {brand} {theirs})")
+                continue
+            if theirs <= ours:
+                print(f"{p['key']} GR-4 {brand}: {de(theirs, 2)} € nicht teurer als unser 1er {de(ours, 2)} € – nichts zu tun")
+                continue
+            hits = [t for t in all_targets if any(e.get('value') == w['asin'] for e in t.get('expression') or [])
+                    and pc['asin'] in all_pads.get(str(t['adGroupId']), set())]
+            why = f"GR-4: {brand} kostet {de(theirs, 2)} €, unser 1er {de(ours, 2)} € – wir sind günstiger, Produkt-Target auf {brand} einschalten."
+            if not hits:
+                print(f"{p['key']} GR-4 {brand}: kein Produkt-Target des 1ers vorhanden")
+                p.setdefault('recommendations', []).append({'priority': 'mittel', 'title': f'GR-4: Produkt-Target auf {brand} anlegen',
+                    'detail': why.replace('einschalten', 'anlegen') + ' Es gibt noch keine Kampagne, in der der 1er auf diese ASIN zielt.'})
+                continue
+            t = hits[0]; cid, gid, tid = str(t['campaignId']), str(t['adGroupId']), str(t['targetId'])
+            cc, gg = all_camps.get(cid, {}), all_groups.get(gid, {})
+            base = {'campaign_id': cid, 'campaign_name': cc.get('name', ''), 'rule': 'GR-4', 'priority': 'hoch', 'reason': why,
+                    'label': f"{brand} ({w['asin']}) · beworben: 1er"}
+            n = 0
+            if cc.get('state') == 'PAUSED':
+                n += 1
+                p['actions'].append(dict(base, id=f"{file_date}-{p['key']}-gr4{n}", type='campaign_state', entity_id=cid,
+                                         old_value='paused', new_value='enabled'))
+            if t.get('state') == 'PAUSED':
+                n += 1
+                p['actions'].append(dict(base, id=f"{file_date}-{p['key']}-gr4{n}", type='target_state', entity_id=tid,
+                                         old_value='paused', new_value='enabled'))
+            if gg.get('state') == 'PAUSED':
+                base['reason'] += ' Achtung: auch die Anzeigengruppe ist pausiert – bitte in Amazon einschalten.'
+            print(f"{p['key']} GR-4 {brand}: {de(theirs, 2)} € > {de(ours, 2)} € → {n} Aktion(en) ({cc.get('name')})")
+
 def main():
     if '--titles' in sys.argv:
         return titles_only()
@@ -443,6 +498,7 @@ def main():
                                  'reason': 'Kampagnenname im Tool korrigiert', 'priority': 'niedrig'})
         p['campaign_meta'] = cmap
 
+    gr4(data, conf, all_camps, all_groups, all_pads, all_targets, file_date)
     fill_titles(data)
     json.dump(data, open(target_file, 'w'), ensure_ascii=False, indent=1)
     if idx:

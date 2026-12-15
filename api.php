@@ -20,7 +20,7 @@ ini_set('serialize_precision', '-1');
 ini_set('display_errors', '0');
 
 const API_BASE = 'https://advertising-api-eu.amazon.com';
-const ALLOWED_TYPES = ['sb_keyword_bid', 'keyword_bid', 'target_bid', 'keyword_state', 'target_state', 'placement_tos', 'create_exact', 'campaign_name'];
+const ALLOWED_TYPES = ['sb_keyword_bid', 'keyword_bid', 'target_bid', 'keyword_state', 'target_state', 'campaign_state', 'placement_tos', 'create_exact', 'campaign_name'];
 const BID_MIN = 0.10;
 const BID_MAX = 3.00;
 const MAX_BID_CHANGE = 0.30;   // ±30 % pro Aktion
@@ -194,6 +194,9 @@ function apply_value(array $a, $value, array $obj): void {
         $k = ['targetId' => $id] + ($t === 'target_bid' ? ['bid' => (float)$value] : ['state' => strtoupper((string)$value)]);
         $r = ads('PUT', '/sp/targets', MEDIA['target'], ['targetingClauses' => [$k]]);
         if (!empty($r['targetingClauses']['error'])) fail('Amazon hat abgelehnt: ' . json_encode($r['targetingClauses']['error'], JSON_UNESCAPED_UNICODE), 502);
+    } elseif ($t === 'campaign_state') {
+        $r = ads('PUT', '/sp/campaigns', MEDIA['campaign'], ['campaigns' => [['campaignId' => $id, 'state' => strtoupper((string)$value)]]]);
+        if (!empty($r['campaigns']['error'])) fail('Amazon hat abgelehnt: ' . json_encode($r['campaigns']['error'], JSON_UNESCAPED_UNICODE), 502);
     } elseif ($t === 'campaign_name') {
         $r = ads('PUT', '/sp/campaigns', MEDIA['campaign'], ['campaigns' => [['campaignId' => $id, 'name' => (string)$value]]]);
         if (!empty($r['campaigns']['error'])) fail('Amazon hat abgelehnt: ' . json_encode($r['campaigns']['error'], JSON_UNESCAPED_UNICODE), 502);
