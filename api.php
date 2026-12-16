@@ -540,6 +540,8 @@ if ($inline && in_array($log['status'] ?? '', ['executed', 'undone'], true) && i
 
 if ($op === 'execute') {
     if (!$inline && ($log['status'] ?? '') === 'executed') fail('Bereits ausgeführt');
+    // Inline-Gebote: dasselbe Keyword kann in mehreren Zeilen stehen (eigene Aktionen) – Basis ist immer der aktuelle Wert bei Amazon
+    if ($inline && $a['type'] !== 'campaign_name') { [$cur0] = ads_current($a); if ($cur0 !== null && $cur0 !== '') $a['old_value'] = $cur0; }
     $v = validate($a, $in['value'] ?? $a['new_value']);
     if ($inline && same($v, $a['old_value'])) fail($a['type'] === 'campaign_name' ? 'Name unverändert' : 'Gebot unverändert');
     [$cur, $obj] = ads_current($a);

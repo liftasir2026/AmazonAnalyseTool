@@ -357,7 +357,11 @@ function bidCell(aid, bid0) {
   const pa = DATA && DATA.products.find(x => x.key === current); const ac = pa && (pa.actions || []).find(a => a.id === aid);
   const ents = ac && ac.entity_id ? chOf(new Set([String(ac.entity_id)])) : [];
   const recent = ents.some(c => c.status === 'executed' && isRecent(c));
-  const bid = (st === 'executed' || st === 'undone') && l.value != null ? +l.value : bid0;
+  let bid = (st === 'executed' || st === 'undone') && l.value != null ? +l.value : bid0;
+  // dasselbe Keyword/Target in einer anderen Zeile geändert (andere Aktion): jüngste Gebotsänderung nach dem Datenstand gilt
+  const genTs = (DATA.generated_at || '').replace(/^(\d\d)\.(\d\d)\.(\d{4}) (\d\d:\d\d)$/, '$3-$2-$1 $4');
+  const lastCh = ents.filter(c => /_bid$/.test(c.type) && (c.status === 'executed' || c.status === 'undone') && c.value != null && !isNaN(+c.value) && c.ts > genTs).sort((x, y) => x.ts < y.ts ? 1 : -1)[0];
+  if (lastCh && (!l.updated_at || lastCh.ts >= (l.updated_at || '').replace(/^(\d\d)\.(\d\d)\.(\d{4}) /, '$3-$2-$1 '))) bid = +lastCh.value;
   return `<td class="num"><input data-val type="number" step="0.01" min="0.10" max="3" value="${(+bid).toFixed(2)}" style="width:70px"></td>
     <td style="white-space:nowrap"><button class="btn ok" onclick="act('execute','${aid}')">Speichern</button>${st === 'executed' ? ` <button class="btn" onclick="act('undo','${aid}')">Rückgängig</button>` : ''}${recent ? '<span class="chg">geändert</span>' : ''}${logBtn(ac ? ac.label + ' · ' + (ac.campaign_name || '') : '', ents)}${ents.length ? lastChg(ents) : l.updated_at ? `<div class="muted" style="font-size:11px">${esc(l.updated_at)} · ${esc(l.message || '')}</div>` : ''}</td>`;
 }
