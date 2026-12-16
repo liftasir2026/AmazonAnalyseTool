@@ -266,7 +266,6 @@ const SBA_MEDIA = 'application/vnd.sbadresource.v4+json';
 function pa_path(): string { $d = __DIR__ . '/state'; if (!is_dir($d)) mkdir($d, 0775, true); return $d . '/pause_all.json'; }
 function pa_read(): array { $p = pa_path(); return is_file($p) ? (json_decode((string)file_get_contents($p), true) ?: []) : []; }
 function pa_write(array $d): void { file_put_contents(pa_path(), json_encode($d, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT)); }
-function pa_family(string $k): string { return (string)preg_replace('/2er$/', '', $k); }
 /** ASIN → Artikel-Schlüssel (aus data/unit_costs.json, vom Tageslauf). */
 function pa_asin_map(): array {
     $u = json_decode((string)@file_get_contents(__DIR__ . '/data/unit_costs.json'), true) ?: [];
@@ -286,7 +285,7 @@ function pa_list(string $path, string $media, string $key, array $body): array {
 /** Aktive SP- und SB-Kampagnen, die nur Produkte dieses Artikels (bzw. seiner Familie, z. B. Kamin + Kamin 2er) bewerben. */
 function pa_campaigns(string $key): array {
     $map = pa_asin_map(); if (!$map) fail('Artikelzuordnung fehlt (data/unit_costs.json)', 500);
-    $fam = pa_family($key); $byCamp = [];
+    $byCamp = [];
     $pads = pa_list('/sp/productAds/list', 'application/vnd.spProductAd.v3+json', 'productAds', ['stateFilter' => ['include' => ['ENABLED']], 'maxResults' => 1000]);
     foreach ($pads as $a) $byCamp['sp:' . $a['campaignId']][] = (string)$a['asin'];
     $sbAds = pa_list('/sb/v4/ads/list', SBA_MEDIA, 'ads', ['stateFilter' => ['include' => ['ENABLED']], 'maxResults' => 100]);
@@ -294,8 +293,9 @@ function pa_campaigns(string $key): array {
     $sp = []; $sb = []; $shared = [];
     foreach ($byCamp as $ck => $asins) {
         $keys = array_unique(array_map(fn($x) => $map[$x] ?? '?', $asins));
-        if (!in_array($key, $keys, true) && !(str_starts_with($ck, 'sb:') && in_array($fam, array_map('pa_family', $keys), true) && $fam === $key)) continue;
-        $other = array_filter($keys, fn($k) => $fam === $key ? pa_family($k) !== $fam : $k !== $key);  // Teilartikel (z. B. Kamin 2er): nur eigene Kampagnen
+        if (!in_array($key, $keys, true)) continue;
+        // streng: jede beworbene ASIN muss zu genau diesem Artikel gehören – sonst bleibt die Kampagne an
+        $other = array_filter($keys, fn($k) => $k !== $key);
         $id = substr($ck, 3);
         if ($other) { $shared[] = $id; continue; }
         if (str_starts_with($ck, 'sp:')) $sp[] = $id; else $sb[] = $id;
@@ -458,6 +458,12 @@ if ($op === 'pause_all' || $op === 'resume_all') {
         if (!empty($all[$key])) fail('Die Kampagnen dieses Artikels sind schon pausiert');
         [$camps, $shared] = pa_campaigns($key);
         if (!$camps) fail('Keine aktiven Kampagnen gefunden, die nur diesen Artikel bewerben');
+        if (!empty($in['preview'])) out(['ok' => true, 'preview' => $camps, 'shared_skipped' => $shared]);
+        // nur genau die Kampagnen, die in der Vorschau bestätigt wurden (und weiterhin nur diesen Artikel bewerben)
+        $want = array_map('strval', (array)($in['ids'] ?? []));
+        if (!$want) fail('Bitte zuerst die Vorschau bestätigen');
+        $camps = array_values(array_filter($camps, fn($c) => in_array($c['id'], $want, true)));
+        if (!$camps) fail('Die bestätigten Kampagnen sind nicht mehr aktiv');
         [$ok, $err] = pa_set($camps, $op === 'pause_all' ? 'PAUSED' : 'ENABLED');
         $done = array_values(array_filter($camps, fn($c) => in_array($c['id'], $ok, true)));
         if ($done) { $all[$key] = ['at' => date('Y-m-d H:i'), 'resume_at' => pa_resume_at(), 'campaigns' => $done, 'shared_skipped' => $shared]; pa_write($all); }

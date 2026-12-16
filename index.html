@@ -1006,22 +1006,38 @@ function adShareHtml(p, q) {
   const fmtAt = x => x ? x.slice(8, 10) + '.' + x.slice(5, 7) + '. ' + x.slice(11, 16) : '';
   const ctl = e
     ? `<span class="paused-note">⏸ ${e.campaigns.length} Kampagnen pausiert seit ${fmtAt(e.at)} · gehen ${fmtAt(e.resume_at)} Uhr automatisch wieder an</span> <button class="td-btn" onclick="pauseAll('resume_all')">Jetzt wieder einschalten</button>`
-    : `<button class="td-btn warn" onclick="pauseAll('pause_all')" title="Pausiert alle aktiven SP- und SB-Kampagnen, die nur diesen Artikel bewerben. Die Nachtregel schaltet sie am nächsten Morgen um 6 Uhr wieder ein.">⏸ Alle Kampagnen bis morgen 6 Uhr pausieren</button>`;
+    : `<button class="td-btn warn" onclick="pauseAll('pause_all')" title="Pausiert nur Kampagnen, die ausschließlich diesen Artikel bewerben (vorher siehst du die Liste). Die Nachtregel schaltet sie am nächsten Morgen um 6 Uhr wieder ein.">⏸ Alle Kampagnen bis morgen 6 Uhr pausieren</button>`;
   return `<div class="td-note td-share">${share ? '<span>' + share + '</span>' : ''}${ctl}</div>`;
 }
 async function pauseAll(op) {
   const p = DATA.products.find(x => x.key === current);
-  const q = op === 'pause_all' ? `Alle aktiven Kampagnen (SP und SB) von „${p.name}“ jetzt bei Amazon pausieren?\n\nSie gehen morgen früh um 6 Uhr automatisch wieder an (Nachtregel-Lauf). Kampagnen, die auch andere Artikel bewerben (z. B. ONELIQIT-Markenschutz), bleiben an.`
-    : `Die pausierten Kampagnen von „${p.name}“ jetzt wieder einschalten?`;
-  if (!confirm(q)) return;
-  document.querySelectorAll('.td-share button').forEach(b => { b.disabled = true; b.textContent = 'Läuft …'; });
+  const post = body => fetch('api.php', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(r => r.json());
+  const btns = () => document.querySelectorAll('.td-share button');
   try {
-    const r = await (await fetch('api.php', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: op, product: p.key }) })).json();
-    if (!r.ok && r.error) alert(r.error);
-    else if (op === 'pause_all') alert(`${r.paused} Kampagnen pausiert` + (r.shared_skipped ? `, ${r.shared_skipped} gemeinsame Kampagne(n) bleiben an` : '') + (r.errors && r.errors.length ? '\n\nFehler: ' + r.errors.join('\n') : ''));
-    else alert(`${r.enabled} Kampagnen wieder eingeschaltet` + (r.errors && r.errors.length ? '\n\nFehler: ' + r.errors.join('\n') : ''));
+    if (op === 'pause_all') {
+      btns().forEach(b => { b.disabled = true; b.textContent = 'Suche Kampagnen …'; });
+      const pv = await post({ action: 'pause_all', product: p.key, preview: true });
+      if (!pv.ok) { alert(pv.error || 'Fehler'); return; }
+      const sp = pv.preview.filter(c => c.type === 'sp'), sb = pv.preview.filter(c => c.type === 'sb');
+      const list = pv.preview.map(c => (c.type === 'sb' ? '[SB] ' : '') + c.name);
+      const q = `Diese ${pv.preview.length} Kampagnen bewerben NUR „${p.name}“ und werden jetzt bei Amazon pausiert (${sp.length} SP, ${sb.length} SB/Video):\n\n` +
+        list.slice(0, 40).join('\n') + (list.length > 40 ? `\n… und ${list.length - 40} weitere` : '') +
+        (pv.shared_skipped ? `\n\n${pv.shared_skipped} Kampagne(n) bewerben auch andere Produkte und bleiben an.` : '') +
+        `\n\nSie gehen morgen früh um 6 Uhr automatisch wieder an.`;
+      if (!confirm(q)) return;
+      btns().forEach(b => b.textContent = 'Pausiere …');
+      const r = await post({ action: 'pause_all', product: p.key, ids: pv.preview.map(c => c.id) });
+      if (!r.ok && r.error) alert(r.error);
+      else alert(`${r.paused} Kampagnen pausiert.` + (r.errors && r.errors.length ? '\n\nFehler: ' + r.errors.join('\n') : ''));
+    } else {
+      if (!confirm(`Die pausierten Kampagnen von „${p.name}“ jetzt wieder einschalten?`)) return;
+      btns().forEach(b => { b.disabled = true; b.textContent = 'Läuft …'; });
+      const r = await post({ action: 'resume_all', product: p.key });
+      if (!r.ok && r.error) alert(r.error);
+      else alert(`${r.enabled} Kampagnen wieder eingeschaltet` + (r.errors && r.errors.length ? '\n\nFehler: ' + r.errors.join('\n') : ''));
+    }
   } catch (e) { alert('Fehler: ' + e.message); }
-  await loadPaused(); redrawToday();
+  finally { await loadPaused(); redrawToday(); }
 }
 function redrawToday(msg) {
   const el = document.getElementById('todayBox'), p = DATA && DATA.products.find(x => x.key === current);
