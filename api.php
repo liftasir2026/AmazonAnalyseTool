@@ -259,6 +259,73 @@ function validate(array $a, $value): mixed {
     $v = (int)$value; if ($v < 0 || $v > TOS_MAX) fail('Top-of-Search-Aufschlag muss zwischen 0 und 200 % liegen'); return $v;
 }
 
+
+// ---------- Alle Kampagnen eines Artikels pausieren, morgens (Nachtregel-Lauf 06:00) wieder einschalten ----------
+const SBC_MEDIA = 'application/vnd.sbcampaignresource.v4+json';
+const SBA_MEDIA = 'application/vnd.sbadresource.v4+json';
+function pa_path(): string { $d = __DIR__ . '/state'; if (!is_dir($d)) mkdir($d, 0775, true); return $d . '/pause_all.json'; }
+function pa_read(): array { $p = pa_path(); return is_file($p) ? (json_decode((string)file_get_contents($p), true) ?: []) : []; }
+function pa_write(array $d): void { file_put_contents(pa_path(), json_encode($d, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT)); }
+function pa_family(string $k): string { return (string)preg_replace('/2er$/', '', $k); }
+/** ASIN → Artikel-Schlüssel (aus data/unit_costs.json, vom Tageslauf). */
+function pa_asin_map(): array {
+    $u = json_decode((string)@file_get_contents(__DIR__ . '/data/unit_costs.json'), true) ?: [];
+    $m = [];
+    foreach ($u['products'] ?? [] as $k => $v) foreach ($v['asins'] ?? [] as $a) $m[is_array($a) ? $a[0] : $a] = $k;
+    return $m;
+}
+function pa_list(string $path, string $media, string $key, array $body): array {
+    $out = []; $nt = null;
+    for ($i = 0; $i < 50; $i++) {
+        $b = $body; if ($nt) $b['nextToken'] = $nt;
+        $r = ads('POST', $path, $media, $b); $out = array_merge($out, $r[$key] ?? []); $nt = $r['nextToken'] ?? null;
+        if (!$nt) break;
+    }
+    return $out;
+}
+/** Aktive SP- und SB-Kampagnen, die nur Produkte dieses Artikels (bzw. seiner Familie, z. B. Kamin + Kamin 2er) bewerben. */
+function pa_campaigns(string $key): array {
+    $map = pa_asin_map(); if (!$map) fail('Artikelzuordnung fehlt (data/unit_costs.json)', 500);
+    $fam = pa_family($key); $byCamp = [];
+    $pads = pa_list('/sp/productAds/list', 'application/vnd.spProductAd.v3+json', 'productAds', ['stateFilter' => ['include' => ['ENABLED']], 'maxResults' => 1000]);
+    foreach ($pads as $a) $byCamp['sp:' . $a['campaignId']][] = (string)$a['asin'];
+    $sbAds = pa_list('/sb/v4/ads/list', SBA_MEDIA, 'ads', ['stateFilter' => ['include' => ['ENABLED']], 'maxResults' => 100]);
+    foreach ($sbAds as $a) foreach (($a['creative']['asins'] ?? []) as $x) $byCamp['sb:' . $a['campaignId']][] = (string)$x;
+    $sp = []; $sb = []; $shared = [];
+    foreach ($byCamp as $ck => $asins) {
+        $keys = array_unique(array_map(fn($x) => $map[$x] ?? '?', $asins));
+        if (!in_array($key, $keys, true) && !(str_starts_with($ck, 'sb:') && in_array($fam, array_map('pa_family', $keys), true) && $fam === $key)) continue;
+        $other = array_filter($keys, fn($k) => $fam === $key ? pa_family($k) !== $fam : $k !== $key);  // Teilartikel (z. B. Kamin 2er): nur eigene Kampagnen
+        $id = substr($ck, 3);
+        if ($other) { $shared[] = $id; continue; }
+        if (str_starts_with($ck, 'sp:')) $sp[] = $id; else $sb[] = $id;
+    }
+    $out = [];
+    foreach (array_chunk($sp, 100) as $ch)
+        foreach (pa_list('/sp/campaigns/list', MEDIA['campaign'], 'campaigns', ['campaignIdFilter' => ['include' => $ch], 'stateFilter' => ['include' => ['ENABLED']]]) as $c)
+            $out[] = ['type' => 'sp', 'id' => (string)$c['campaignId'], 'name' => $c['name']];
+    foreach (array_chunk($sb, 100) as $ch)
+        foreach (pa_list('/sb/v4/campaigns/list', SBC_MEDIA, 'campaigns', ['campaignIdFilter' => ['include' => $ch], 'stateFilter' => ['include' => ['ENABLED']]]) as $c)
+            $out[] = ['type' => 'sb', 'id' => (string)$c['campaignId'], 'name' => $c['name']];
+    return [$out, count(array_unique($shared))];
+}
+function pa_set(array $camps, string $state): array {
+    $ok = []; $err = [];
+    $sp = array_values(array_filter($camps, fn($c) => $c['type'] === 'sp')); $sb = array_values(array_filter($camps, fn($c) => $c['type'] === 'sb'));
+    foreach (array_chunk($sp, 100) as $ch) {
+        $r = ads('PUT', '/sp/campaigns', MEDIA['campaign'], ['campaigns' => array_map(fn($c) => ['campaignId' => $c['id'], 'state' => $state], $ch)]);
+        foreach ($r['campaigns']['success'] ?? [] as $x) $ok[] = (string)($x['campaignId'] ?? '');
+        foreach ($r['campaigns']['error'] ?? [] as $x) $err[] = ($ch[$x['index']]['name'] ?? '?') . ': ' . json_encode($x['errors'] ?? $x, JSON_UNESCAPED_UNICODE);
+    }
+    foreach (array_chunk($sb, 10) as $ch) {
+        $r = ads('PUT', '/sb/v4/campaigns', SBC_MEDIA, ['campaigns' => array_map(fn($c) => ['campaignId' => $c['id'], 'state' => $state], $ch)]);
+        foreach ($r['campaigns']['success'] ?? [] as $x) $ok[] = (string)($x['campaignId'] ?? '');
+        foreach ($r['campaigns']['error'] ?? [] as $x) $err[] = ($ch[$x['index']]['name'] ?? '?') . ': ' . json_encode($x['errors'] ?? $x, JSON_UNESCAPED_UNICODE);
+    }
+    return [$ok, $err];
+}
+function pa_resume_at(): string { $t = new DateTime(); if ((int)$t->format('G') >= 6) $t->modify('+1 day'); return $t->format('Y-m-d') . ' 06:00'; }
+
 // ---------- Nachtregel (Einstellungen fürs Dashboard; ausgeführt wird sie von cron/nightrule.php) ----------
 function nr_paths(): array { $d = __DIR__ . '/state'; if (!is_dir($d)) mkdir($d, 0775, true); return [__DIR__ . '/cron/nightrule_config.json', $d . '/nightrule_settings.json', $d . '/nightrule_state.json', $d . '/nightrule_log.json']; }
 function nr_read(string $p): array { return is_file($p) ? (json_decode((string)file_get_contents($p), true) ?: []) : []; }
@@ -376,6 +443,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
     if (($_GET['action'] ?? '') === 'nightrule') out(nr_view());
     if (($_GET['action'] ?? '') === 'placements') out(pl_view());
     if (($_GET['action'] ?? '') === 'tests') out(['ok' => true, 'tests' => tests_read()]);
+    if (($_GET['action'] ?? '') === 'pause_status') out(['ok' => true, 'paused' => pa_read()]);
     fail('Unbekannte Anfrage');
 }
 $in = json_decode((string)file_get_contents('php://input'), true) ?: [];
@@ -383,6 +451,25 @@ $op = $in['action'] ?? ''; $id = (string)($in['id'] ?? '');
 if ($op === 'nightrule_save') { nr_save($in); out(nr_view()); }
 if ($op === 'placement_save') out(['ok' => true, 'campaign' => pl_save($in)]);
 if ($op === 'tests_save') out(['ok' => true, 'tests' => tests_save($in)]);
+if ($op === 'pause_all' || $op === 'resume_all') {
+    $key = (string)($in['product'] ?? ''); if (!preg_match('/^[a-z0-9]+$/', $key)) fail('Artikel fehlt');
+    $all = pa_read();
+    if ($op === 'pause_all') {
+        if (!empty($all[$key])) fail('Die Kampagnen dieses Artikels sind schon pausiert');
+        [$camps, $shared] = pa_campaigns($key);
+        if (!$camps) fail('Keine aktiven Kampagnen gefunden, die nur diesen Artikel bewerben');
+        [$ok, $err] = pa_set($camps, $op === 'pause_all' ? 'PAUSED' : 'ENABLED');
+        $done = array_values(array_filter($camps, fn($c) => in_array($c['id'], $ok, true)));
+        if ($done) { $all[$key] = ['at' => date('Y-m-d H:i'), 'resume_at' => pa_resume_at(), 'campaigns' => $done, 'shared_skipped' => $shared]; pa_write($all); }
+        out(['ok' => (bool)$done, 'paused' => count($done), 'errors' => $err, 'shared_skipped' => $shared, 'entry' => $all[$key] ?? null]);
+    }
+    if (empty($all[$key])) fail('Nichts pausiert');
+    [$ok, $err] = pa_set($all[$key]['campaigns'], 'ENABLED');
+    $left = array_values(array_filter($all[$key]['campaigns'], fn($c) => !in_array($c['id'], $ok, true)));
+    if ($left) $all[$key]['campaigns'] = $left; else unset($all[$key]);
+    pa_write($all);
+    out(['ok' => !$left, 'enabled' => count($ok), 'errors' => $err]);
+}
 if ($op === 'tests_delete') {
     $all = array_values(array_filter(tests_read(), fn($x) => ($x['id'] ?? '') !== $id));
     file_put_contents(tests_path(), json_encode($all, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT), LOCK_EX);

@@ -315,6 +315,34 @@ foreach ($CFG['rules'] as $key => $r) {
     }
 }
 
+// „Alle Kampagnen pausieren“ aus dem Dashboard (api.php pause_all): zur vermerkten Zeit (06:00) wieder einschalten
+$PA_FILE = $STATE_DIR . '/pause_all.json';
+if (is_file($PA_FILE) && !isset($OPT['dry'])) {
+    $pa = json_decode((string)file_get_contents($PA_FILE), true) ?: []; $nowKey = isset($OPT['at']) ? date('Y-m-d') . sprintf(' %02d:00', $hour) : date('Y-m-d H:i');
+    foreach ($pa as $pk => $e) {
+        if (($e['resume_at'] ?? '9999') > $nowKey) continue;
+        $okIds = []; $errs = [];
+        try {
+            $sp = array_values(array_filter($e['campaigns'] ?? [], fn($c) => $c['type'] === 'sp'));
+            $sb = array_values(array_filter($e['campaigns'] ?? [], fn($c) => $c['type'] === 'sb'));
+            foreach (array_chunk($sp, 100) as $ch) {
+                $r = api('PUT', '/sp/campaigns', ['campaigns' => array_map(fn($c) => ['campaignId' => $c['id'], 'state' => 'ENABLED'], $ch)], 'application/vnd.spCampaign.v3+json');
+                foreach ($r['campaigns']['success'] ?? [] as $x) $okIds[] = (string)($x['campaignId'] ?? '');
+                foreach ($r['campaigns']['error'] ?? [] as $x) $errs[] = ($ch[$x['index']]['name'] ?? '?') . ': ' . json_encode($x['errors'] ?? $x, JSON_UNESCAPED_UNICODE);
+            }
+            foreach (array_chunk($sb, 10) as $ch) {
+                $r = api('PUT', '/sb/v4/campaigns', ['campaigns' => array_map(fn($c) => ['campaignId' => $c['id'], 'state' => 'ENABLED'], $ch)], 'application/vnd.sbcampaignresource.v4+json');
+                foreach ($r['campaigns']['success'] ?? [] as $x) $okIds[] = (string)($x['campaignId'] ?? '');
+                foreach ($r['campaigns']['error'] ?? [] as $x) $errs[] = ($ch[$x['index']]['name'] ?? '?') . ': ' . json_encode($x['errors'] ?? $x, JSON_UNESCAPED_UNICODE);
+            }
+        } catch (Throwable $ex) { $errs[] = $ex->getMessage(); }
+        $left = array_values(array_filter($e['campaigns'] ?? [], fn($c) => !in_array($c['id'], $okIds, true)));
+        if ($left) { $pa[$pk]['campaigns'] = $left; $pa[$pk]['resume_errors'] = array_slice($errs, 0, 5); } else unset($pa[$pk]);
+        $entry = ['ts' => $now, 'rule' => $pk, 'action' => 'alle Kampagnen wieder an (Pause aus dem Dashboard)', 'live' => true, 'restored' => count($okIds), 'errors' => array_slice($errs, 0, 10)];
+        $logAdd[] = $entry; $report['pause_all'][$pk] = $entry;
+    }
+    file_put_contents($PA_FILE, json_encode($pa, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT));
+}
 file_put_contents($STATE_FILE, json_encode($state, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT));
 if ($logAdd) {
     $log = is_file($LOG_FILE) ? (json_decode((string)file_get_contents($LOG_FILE), true) ?: []) : [];

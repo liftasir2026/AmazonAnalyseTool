@@ -219,6 +219,7 @@
   .adpos{display:inline-block;margin-left:4px;padding:0 3px;border-radius:3px;font-size:10px;font-weight:600;color:#7a5b00;background:#fff3c4;vertical-align:1px}
 .adpos.top{color:#1d6b2f;background:#dcf3e1}
 .badtag{margin-left:6px;font-size:10.5px;padding:1px 7px;border-radius:9px;border:1px solid #d9822b;background:rgba(217,130,43,.12);color:#d9822b;cursor:pointer;white-space:nowrap}.badtag:hover{background:rgba(217,130,43,.25)}
+.td-share{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;justify-content:space-between}.td-btn.warn{border-color:#d9822b;color:#d9822b}.paused-note{color:#d9822b;font-weight:600}
 </style>
 </head>
 <body>
@@ -267,7 +268,9 @@ function openLog(i) {
     <table><tr><th>Wann</th><th>Wo geändert</th><th>Keyword / Target</th><th>Kampagne</th><th>Änderung</th><th>Status</th></tr>${s.entries.map(c => `<tr><td style="white-space:nowrap">${esc(c.at)}</td><td>${esc(c.source)}</td><td>${esc(c.label)}</td><td>${esc(c.campaign)}</td><td style="white-space:nowrap">${c.status === 'drift' ? '–' : chVal(c, c.previous) + ' → ' + chVal(c, c.value)}</td><td>${chStatus(c)}</td></tr>`).join('')}</table></div>`;
   m.style.display = 'flex';
 }
-async function loadLog() { await loadChanges(); try { const r = await (await fetch('api.php?action=state&ts=' + Date.now())).json(); LOG = r.log || {}; } catch (e) { LOG = {}; } }
+let PAUSED = {};
+async function loadPaused() { try { const r = await (await fetch('api.php?action=pause_status&ts=' + Date.now())).json(); PAUSED = r.paused || {}; } catch (e) { PAUSED = {}; } }
+async function loadLog() { await loadChanges(); await loadPaused(); try { const r = await (await fetch('api.php?action=state&ts=' + Date.now())).json(); LOG = r.log || {}; } catch (e) { LOG = {}; } }
 function orgHtml(m) {
   if (m.organic_purchases == null) return '';
   const rk = m.organic_rank_avg != null ? ` · Ø Rang ${String(m.organic_rank_avg).replace('.', ',')}` : '';
@@ -992,6 +995,34 @@ async function liveCall(action) {
   if (r.ok === false) throw new Error(r.error || 'Fehler');
   return r;
 }
+/* Werbeanteil heute je Artikel + „alle Kampagnen bis morgen 6 Uhr pausieren“ */
+function adShareHtml(p, q) {
+  const e = PAUSED[p.key];
+  let share = '';
+  if (q && q.sales > 0) {
+    const ads = Math.abs(q.ads_amazon != null ? q.ads_amazon : (q.ads_sellerboard || 0)), pct = ads / q.sales * 100, over = pct > AD_LIMIT;
+    share = `<b class="${over ? 'red' : 'green'}">Werbeanteil heute ${esc(p.name)}: ${fmtPct(pct)}</b> (${fmtEur(ads)} Werbung von ${fmtEur(q.sales)} Umsatz${q.ads_amazon == null ? ', Werbekosten aus Sellerboard' : ''}) · Grenze ${fmtPct(AD_LIMIT)} ${over ? '⚠️' : '✅'}`;
+  } else if (q) share = `Werbeanteil heute ${esc(p.name)}: noch kein Umsatz`;
+  const fmtAt = x => x ? x.slice(8, 10) + '.' + x.slice(5, 7) + '. ' + x.slice(11, 16) : '';
+  const ctl = e
+    ? `<span class="paused-note">⏸ ${e.campaigns.length} Kampagnen pausiert seit ${fmtAt(e.at)} · gehen ${fmtAt(e.resume_at)} Uhr automatisch wieder an</span> <button class="td-btn" onclick="pauseAll('resume_all')">Jetzt wieder einschalten</button>`
+    : `<button class="td-btn warn" onclick="pauseAll('pause_all')" title="Pausiert alle aktiven SP- und SB-Kampagnen, die nur diesen Artikel bewerben. Die Nachtregel schaltet sie am nächsten Morgen um 6 Uhr wieder ein.">⏸ Alle Kampagnen bis morgen 6 Uhr pausieren</button>`;
+  return `<div class="td-note td-share">${share ? '<span>' + share + '</span>' : ''}${ctl}</div>`;
+}
+async function pauseAll(op) {
+  const p = DATA.products.find(x => x.key === current);
+  const q = op === 'pause_all' ? `Alle aktiven Kampagnen (SP und SB) von „${p.name}“ jetzt bei Amazon pausieren?\n\nSie gehen morgen früh um 6 Uhr automatisch wieder an (Nachtregel-Lauf). Kampagnen, die auch andere Artikel bewerben (z. B. ONELIQIT-Markenschutz), bleiben an.`
+    : `Die pausierten Kampagnen von „${p.name}“ jetzt wieder einschalten?`;
+  if (!confirm(q)) return;
+  document.querySelectorAll('.td-share button').forEach(b => { b.disabled = true; b.textContent = 'Läuft …'; });
+  try {
+    const r = await (await fetch('api.php', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: op, product: p.key }) })).json();
+    if (!r.ok && r.error) alert(r.error);
+    else if (op === 'pause_all') alert(`${r.paused} Kampagnen pausiert` + (r.shared_skipped ? `, ${r.shared_skipped} gemeinsame Kampagne(n) bleiben an` : '') + (r.errors && r.errors.length ? '\n\nFehler: ' + r.errors.join('\n') : ''));
+    else alert(`${r.enabled} Kampagnen wieder eingeschaltet` + (r.errors && r.errors.length ? '\n\nFehler: ' + r.errors.join('\n') : ''));
+  } catch (e) { alert('Fehler: ' + e.message); }
+  await loadPaused(); redrawToday();
+}
 function redrawToday(msg) {
   const el = document.getElementById('todayBox'), p = DATA && DATA.products.find(x => x.key === current);
   if (el && p) el.outerHTML = todayHtml(p, msg);
@@ -1030,7 +1061,7 @@ function todayHtml(p, msg) {
       tot = `<div class="td-note${over ? ' td-err' : ''}" title="${by}"><b>Werbeanteil heute, alle Artikel: ${fmtPct(pct)}</b> (${fmtEur(ads)} Werbung von ${fmtEur(sales)} Umsatz · Werbekosten Stand ${esc(T.ads_as_of || T.generated || '')}) · Grenze ${fmtPct(AD_LIMIT)} · ${over ? '⚠️ über der Grenze – Werbung pausieren prüfen' : '✅ unter der Grenze'}</div>`;
     }
   }
-  if (!q) return `<div class="todaybox" id="todayBox"><div class="td-h"><span class="td-t">Heute <span class="muted2">· noch kein Profit-Check für heute</span></span>${btn}</div>${note}${tot}</div>`;
+  if (!q) return `<div class="todaybox" id="todayBox"><div class="td-h"><span class="td-t">Heute <span class="muted2">· noch kein Profit-Check für heute</span></span>${btn}</div>${note}${adShareHtml(p, null)}${tot}</div>`;
   const wk = q.week, gP = GOAL.profit7, gS = GOAL.sales, adsOpen = q.ads_amazon == null && !(q.ads_sellerboard != null && !live);
   const src = live
     ? `Button-Lauf: Umsatz aus Amazon-Bestellungen (${fmtInt(T.orders)} Best.), Kosten hochgerechnet mit Sellerboard-Sätzen ${esc(T.unit_costs_from || '')}, Werbekosten ${(T.ads_source || '').startsWith('Amazon Ads API') ? 'direkt aus Amazon Ads' + ((T.ads_source || '').includes('SB') ? ' (Sponsored Products + Brands/Video)' : ' (nur Sponsored Products)') : run ? 'kommen noch (Amazon-Report läuft, meist 20–40 Min.)' : 'fehlen'}`
@@ -1043,7 +1074,7 @@ function todayHtml(p, msg) {
     ${it('Werbekosten heute', adTxt, q.ad_sales != null ? 'Werbeumsatz ' + fmtEur(q.ad_sales) + (q.ad_sales ? ' · ACOS ' + fmtPct(-q.ads_amazon / q.ad_sales * 100) : '') : '')}
     ${it(adsOpen ? 'Gewinn heute vor Werbung' : 'Gewinn heute (operativ)', `<span class="${q.net >= 0 ? 'green' : 'red'}">${fmtEur(q.net)}</span>`, q.margin != null ? 'Marge ' + fmtPct(q.margin) + (live ? ' · Hochrechnung' : '') : '')}
     ${wk ? it(`Woche KW ${isoWeek(wk.from)} inkl. heute`, `${fmtEur(wk.net)} Gewinn · ${fmtEur(wk.sales)} Umsatz`, wk.fc_net != null ? `Prognose So: <b class="${wk.fc_net > gP ? 'green' : 'red'}">~${fmtShort('profit', wk.fc_net)}</b> ${wk.fc_net > gP ? '✓' : '✗'} Ziel ${gP} € · <b class="${wk.fc_sales > gS ? 'green' : 'red'}">~${fmtShort('sales', wk.fc_sales)}</b> ${wk.fc_sales > gS ? '✓' : '✗'} Ziel ${fmtShort('sales', gS)}` : '') : ''}
-  </div>${note}${tot}</div>`;
+  </div>${note}${adShareHtml(p, q)}${tot}</div>`;
 }
 function render(p) {
   if (!p || p.status === 'pending') return `<div class="empty">${esc(p?.name)}: wird beim nächsten täglichen Lauf befüllt.</div>`;
