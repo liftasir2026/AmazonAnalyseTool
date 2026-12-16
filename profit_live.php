@@ -273,8 +273,12 @@ function compute(string $day, array $orders, ?array $ads, array $uc, array $late
 // SB/Video-Kampagne → Artikel über data/sb_daily.json (Tageslauf). Nicht zuordenbare Kosten zählen nur in der Summe.
 function ads_json(string $method, string $path, array $body, string $media): array {
     $c = cfg_ads();
-    [$code, $b] = http($method, ADS_API . $path, ['Authorization: Bearer ' . lwa($c), 'Amazon-Advertising-API-ClientId: ' . $c['client_id'],
-        'Amazon-Advertising-API-Scope: ' . $c['profile_id'], 'Content-Type: ' . $media, 'Accept: ' . $media], json_encode($body), 45);
+    for ($try = 1; ; $try++) {
+        [$code, $b] = http($method, ADS_API . $path, ['Authorization: Bearer ' . lwa($c), 'Amazon-Advertising-API-ClientId: ' . $c['client_id'],
+            'Amazon-Advertising-API-Scope: ' . $c['profile_id'], 'Content-Type: ' . $media, 'Accept: ' . $media], json_encode($body), 45);
+        if (($code === 429 || $code >= 500) && $try < 5) { sleep(3 * $try); continue; }
+        break;
+    }
     if ($code >= 300) throw new RuntimeException('Amazon Ads ' . $path . ': HTTP ' . $code);
     return json_decode($b, true) ?: [];
 }
@@ -289,15 +293,18 @@ function ads_list(string $path, string $media, string $key, array $body): array 
 function live_spend(array $uc): array {
     $asinKey = [];
     foreach ($uc['products'] ?? [] as $k => $pc) foreach ($pc['asins'] as $v) $asinKey[$v[0]] = $k;
-    $sp = ads_list('/sp/campaigns/list', 'application/vnd.spCampaign.v3+json', 'campaigns', ['stateFilter' => ['include' => ['ENABLED']]]);
+    // auch pausierte Kampagnen: was heute vor dem Pausieren ausgegeben wurde, zählt mit (nur Auslastung mit Stand von heute)
+    $today0 = (new DateTime('today', new DateTimeZone('Europe/Berlin')))->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d\TH:i:s');
+    $sp = ads_list('/sp/campaigns/list', 'application/vnd.spCampaign.v3+json', 'campaigns', ['stateFilter' => ['include' => ['ENABLED', 'PAUSED']]]);
     $bud = []; foreach ($sp as $c) $bud[(string)$c['campaignId']] = (float)$c['budget']['budget'];
     $votes = [];
-    foreach (ads_list('/sp/productAds/list', 'application/vnd.spProductAd.v3+json', 'productAds', ['stateFilter' => ['include' => ['ENABLED']]]) as $a) {
+    foreach (ads_list('/sp/productAds/list', 'application/vnd.spProductAd.v3+json', 'productAds', ['stateFilter' => ['include' => ['ENABLED', 'PAUSED']]]) as $a) {
         $k = $asinKey[$a['asin'] ?? ''] ?? null; if (!$k) continue;
         $votes[(string)$a['campaignId']][$k] = ($votes[(string)$a['campaignId']][$k] ?? 0) + 1;
     }
     $res = ['sp' => [], 'sb' => [], 'unassigned' => 0.0, 'as_of' => null];
-    $add = function (string $kind, ?string $k, float $cost, ?string $ts) use (&$res) {
+    $add = function (string $kind, ?string $k, float $cost, ?string $ts) use (&$res, $today0) {
+        if (!$ts || substr($ts, 0, 19) < $today0) return;  // Auslastung von einem früheren Tag
         if ($k) $res[$kind][$k] = round(($res[$kind][$k] ?? 0) + $cost, 2); else $res['unassigned'] = round($res['unassigned'] + $cost, 2);
         if ($ts && (!$res['as_of'] || $ts > $res['as_of'])) $res['as_of'] = $ts;
     };
@@ -309,10 +316,10 @@ function live_spend(array $uc): array {
         }
     }
     $map = jread(__DIR__ . '/data/sb_daily.json')['campaigns'] ?? [];
-    $sb = ads_json('POST', '/sb/v4/campaigns/list', ['stateFilter' => ['include' => ['ENABLED']], 'maxResults' => 100], 'application/vnd.sbcampaignresource.v4+json')['campaigns'] ?? [];
+    $sb = ads_list('/sb/v4/campaigns/list', 'application/vnd.sbcampaignresource.v4+json', 'campaigns', ['stateFilter' => ['include' => ['ENABLED', 'PAUSED']], 'maxResults' => 100]);
     $sbud = []; foreach ($sb as $c) $sbud[(string)$c['campaignId']] = (float)$c['budget'];
-    if ($sbud) {
-        $r = ads_json('POST', '/sb/campaigns/budget/usage', ['campaignIds' => array_map('strval', array_keys($sbud))], 'application/vnd.sbcampaignbudgetusage.v1+json');
+    foreach (array_chunk(array_keys($sbud), 100) as $ids) {
+        $r = ads_json('POST', '/sb/campaigns/budget/usage', ['campaignIds' => array_map('strval', $ids)], 'application/vnd.sbcampaignbudgetusage.v1+json');
         foreach ($r['success'] ?? [] as $x) { $id = (string)$x['campaignId']; $add('sb', $map[$id]['key'] ?? null, $sbud[$id] * (float)$x['budgetUsagePercent'] / 100, $x['usageUpdatedTimestamp'] ?? null); }
     }
     return $res;

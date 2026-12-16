@@ -108,29 +108,39 @@ def live_spend(conf):
     def call(path, body, media):
         h = {'Authorization': 'Bearer ' + tok, 'Amazon-Advertising-API-ClientId': c['client_id'],
              'Amazon-Advertising-API-Scope': str(c['profile_id']), 'Content-Type': media, 'Accept': media}
-        with urllib.request.urlopen(urllib.request.Request(ads_daily.API + path, data=json.dumps(body).encode(), headers=h, method='POST'), timeout=60) as r:
-            return json.load(r)
+        for t in range(5):
+            try:
+                with urllib.request.urlopen(urllib.request.Request(ads_daily.API + path, data=json.dumps(body).encode(), headers=h, method='POST'), timeout=60) as r:
+                    return json.load(r)
+            except urllib.error.HTTPError as e:
+                if e.code not in (429, 500, 502, 503) or t == 4:
+                    raise
+                time.sleep(3 * (t + 1))
 
     def lst(path, media, key, body):
         out, nt = [], None
         while True:
-            b = dict(body, maxResults=1000)
+            b = dict({'maxResults': 1000}, **body)
             if nt:
                 b['nextToken'] = nt
             r = call(path, b, media); out += r.get(key, []); nt = r.get('nextToken')
             if not nt:
                 return out
     asin_key = {a: p['key'] for p in conf['products'] for a in [p['asin']] + list(p.get('variant_asins') or [])}
-    camps = lst('/sp/campaigns/list', 'application/vnd.spCampaign.v3+json', 'campaigns', {'stateFilter': {'include': ['ENABLED']}})
+    # auch pausierte Kampagnen (heute vor dem Pausieren ausgegeben); nur Auslastung mit Stand von heute zählt
+    today0 = datetime.datetime.now(__import__('zoneinfo').ZoneInfo('Europe/Berlin')).replace(hour=0, minute=0, second=0, microsecond=0).astimezone(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%S')
+    camps = lst('/sp/campaigns/list', 'application/vnd.spCampaign.v3+json', 'campaigns', {'stateFilter': {'include': ['ENABLED', 'PAUSED']}})
     bud = {str(x['campaignId']): x['budget']['budget'] for x in camps}
     votes = {}
-    for a in lst('/sp/productAds/list', 'application/vnd.spProductAd.v3+json', 'productAds', {'stateFilter': {'include': ['ENABLED']}}):
+    for a in lst('/sp/productAds/list', 'application/vnd.spProductAd.v3+json', 'productAds', {'stateFilter': {'include': ['ENABLED', 'PAUSED']}}):
         k = asin_key.get(a.get('asin'))
         if k:
             v = votes.setdefault(str(a['campaignId']), {}); v[k] = v.get(k, 0) + 1
     res = {'sp': {}, 'sb': {}, 'unassigned': 0.0, 'as_of': None}
 
     def add(kind, k, cost, ts):
+        if not ts or ts[:19] < today0:
+            return
         if k:
             res[kind][k] = round(res[kind].get(k, 0) + cost, 2)
         else:
@@ -143,10 +153,11 @@ def live_spend(conf):
             cid = str(x['campaignId']); v = votes.get(cid) or {}
             add('sp', max(v, key=v.get) if v else None, bud[cid] * x['budgetUsagePercent'] / 100, x.get('usageUpdatedTimestamp'))
     mp = json.load(open(os.path.join(HERE, 'data', 'sb_daily.json'))).get('campaigns', {})
-    sbc = call('/sb/v4/campaigns/list', {'stateFilter': {'include': ['ENABLED']}, 'maxResults': 100}, 'application/vnd.sbcampaignresource.v4+json').get('campaigns', [])
+    sbc = lst('/sb/v4/campaigns/list', 'application/vnd.sbcampaignresource.v4+json', 'campaigns', {'stateFilter': {'include': ['ENABLED', 'PAUSED']}, 'maxResults': 100})
     sbud = {str(x['campaignId']): x['budget'] for x in sbc}
-    if sbud:
-        for x in call('/sb/campaigns/budget/usage', {'campaignIds': list(sbud)}, 'application/vnd.sbcampaignbudgetusage.v1+json').get('success', []):
+    sids = list(sbud)
+    for i in range(0, len(sids), 100):
+        for x in call('/sb/campaigns/budget/usage', {'campaignIds': sids[i:i + 100]}, 'application/vnd.sbcampaignbudgetusage.v1+json').get('success', []):
             cid = str(x['campaignId'])
             add('sb', (mp.get(cid) or {}).get('key'), sbud[cid] * x['budgetUsagePercent'] / 100, x.get('usageUpdatedTimestamp'))
     return res
