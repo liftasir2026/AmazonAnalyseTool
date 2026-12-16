@@ -278,7 +278,7 @@ def main():
     ta = sum(abs(m['ads_amazon'] if m.get('ads_amazon') is not None else (m.get('ads_sellerboard') or 0)) for m in res.values()) + abs(sb_unassigned or 0)
     if ts:
         pct = ta / ts * 100
-        print(f"WERBEANTEIL HEUTE (alle Artikel): {pct:.1f} % = {ta:.2f} € Werbung von {ts:.2f} € Umsatz · Grenze 12,5 % → {'ÜBER der Grenze' if pct > 12.5 else 'unter der Grenze'}")
+        print(f"WERBEANTEIL HEUTE (alle Artikel): {pct:.1f} % = {ta:.2f} € Werbung von {ts:.2f} € Umsatz · Grenze 20 % → {'ÜBER der Grenze' if pct > 20 else 'unter der Grenze'}")
     if ads_err:
         print('Werbekosten aus Sellerboard, Ads-API-Fehler:', ads_err)
     print('ok')

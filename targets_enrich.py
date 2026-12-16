@@ -164,13 +164,13 @@ def titles_only():
 GR3_TOS_MAX = 10.0      # Anteil oben in der Suche (14 T.) unter 10 %
 GR3_MIN_ORDERS = 3      # mindestens 3 Bestellungen in 14 T.
 GR3_ACOS_GAP = 5        # ACOS 14 T. mindestens 5 Punkte unter der Gewinnschwelle
-GR3_AD_SHARE = 12.5     # Werbeanteil-Grenze (TACOS 7 T.): darüber nur die 3 besten Targets
+GR3_AD_SHARE = 20.0     # Werbeanteil-Grenze (Lif 16.12.) (TACOS 7 T.): darüber nur die 3 besten Targets
 GR5_MAX_IMPR = 100      # GR-5: unter 100 Impressionen in 7 T. = wird kaum ausgespielt
 GR5_MAX_CLICKS = 3      # … und weniger als 3 Klicks
 GR5_MIN_LIVE_DAYS = 7   # erst nach 7 Tagen durchgehend aktiv bewerten
 BID_MAX_GR5 = 3.00      # absolute Obergrenze wie im Tool
 GR5_STEP = 0.20         # Gebot +20 %
-GR5_MAX = 5             # höchstens 5 Vorschläge je Artikel (3 bei Werbeanteil > 12,5 %)
+GR5_MAX = 5             # höchstens 5 Vorschläge je Artikel (3 bei Werbeanteil > 20 %)
 LIVE_SINCE = os.path.join(HERE, 'data', 'live_since.json')
 
 
@@ -504,7 +504,7 @@ def main():
         for i, (_, a) in enumerate(gr3, 1):
             a['id'] = f"{file_date}-{p['key']}-gr3{i}"
             if tacos is not None and tacos > GR3_AD_SHARE:
-                a['reason'] += f"; Werbeanteil 7 T. {de(tacos)} % über 12,5 % → nur die 3 besten"
+                a['reason'] += f"; Werbeanteil 7 T. {de(tacos)} % über {GR3_AD_SHARE:.0f} % → nur die 3 besten"
             p['actions'].append(a)
         if gr3:
             print(p['key'], 'GR-3:', len(gr3), 'Erhöhungen vorgeschlagen')

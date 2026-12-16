@@ -818,7 +818,7 @@ function rankCell(v, prev, ad) {
 }
 
 // ---- Kalenderwochen (Mo–So), Vorwochen-Vergleich, Prognose und Zeitstrahl der Kacheln (data/history.json, kpi_history.py) ----
-const AD_LIMIT = 12.5;  // max. Werbeanteil am Umsatz pro Tag (Lif, 14.12.)
+const AD_LIMIT = 20;  // max. Werbeanteil am Umsatz pro Tag (Lif: 14.12. 12,5 %, ab 16.12. 20 %)
 let HIST = null, TODAY = null, LIVE = null, LIVE_T = null, DAY = 'latest';
 const KPI = {
   bsr: { l: 'BSR', f: fmtInt, better: 'down', rel: true },
@@ -1065,7 +1065,7 @@ function todayHtml(p, msg) {
   const L = LIVE && LIVE.date === isoNow() ? LIVE : null;
   const errs = [msg, T && T.ads_error, T && T.sb_error, ...((L && L.errors) || [])].filter((x, i, a) => x && a.indexOf(x) === i);
   const note = errs.length ? `<div class="td-note td-err">${errs.map(esc).join(' · ')}</div>` : '';
-  // Werbeanteil heute über alle Artikel (SP + SB, inkl. nicht zugeordneter SB-Kosten) gegen die Grenze von 12,5 % des Umsatzes
+  // Werbeanteil heute über alle Artikel (SP + SB, inkl. nicht zugeordneter SB-Kosten) gegen die Grenze AD_LIMIT
   let tot = '';
   if (T && T.products) {
     const P = Object.values(T.products);
