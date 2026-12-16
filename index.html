@@ -246,8 +246,8 @@ const fmtInt = v => v == null ? '–' : v.toLocaleString('de-DE');
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const dShort = iso => { const [y, m, d] = iso.split('-'); return d + '.' + m + '.'; };
 let DATA = null, current = null, LOG = {}, CH = [], LOGSETS = [];
-const TYPE_LABEL = { keyword_bid: 'Keyword-Gebot', target_bid: 'Target-Gebot', keyword_state: 'Keyword-Status', target_state: 'Target-Status', campaign_state: 'Kampagne an/aus', placement_tos: 'Top-of-Search-Aufschlag' };
-const fmtVal = (type, v) => v == null ? '–' : type.endsWith('_bid') ? fmtEur(+v) : type === 'placement_tos' ? '+' + v + ' %' : (v === 'paused' ? 'pausiert' : v === 'enabled' ? 'aktiv' : v);
+const TYPE_LABEL = { keyword_bid: 'Keyword-Gebot', target_bid: 'Target-Gebot', keyword_state: 'Keyword-Status', target_state: 'Target-Status', campaign_state: 'Kampagne an/aus', nightrule_group: 'Nachtregel', placement_tos: 'Top-of-Search-Aufschlag' };
+const fmtVal = (type, v) => v == null ? '–' : type === 'nightrule_group' ? (v === '' ? 'nicht in der Nachtregel' : 'Regel „' + v + '“') : type.endsWith('_bid') ? fmtEur(+v) : type === 'placement_tos' ? '+' + v + ' %' : (v === 'paused' ? 'pausiert' : v === 'enabled' ? 'aktiv' : v);
 async function loadChanges() { try { const r = await (await fetch('api.php?action=changes&ts=' + Date.now())).json(); CH = r.changes || []; } catch (e) { CH = []; } }
 const RECENT_DAYS = 7;
 const isRecent = c => c.ts && (Date.now() - new Date(c.ts.replace(' ', 'T')).getTime()) < RECENT_DAYS * 864e5;

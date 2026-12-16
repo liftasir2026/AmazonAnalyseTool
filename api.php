@@ -20,7 +20,7 @@ ini_set('serialize_precision', '-1');
 ini_set('display_errors', '0');
 
 const API_BASE = 'https://advertising-api-eu.amazon.com';
-const ALLOWED_TYPES = ['sb_keyword_bid', 'keyword_bid', 'target_bid', 'keyword_state', 'target_state', 'campaign_state', 'placement_tos', 'create_exact', 'campaign_name'];
+const ALLOWED_TYPES = ['sb_keyword_bid', 'keyword_bid', 'target_bid', 'keyword_state', 'target_state', 'campaign_state', 'nightrule_group', 'placement_tos', 'create_exact', 'campaign_name'];
 const BID_MIN = 0.10;
 const BID_MAX = 3.00;
 const MAX_BID_CHANGE = 0.30;   // ±30 % pro Aktion
@@ -79,6 +79,7 @@ function source_of(array $a): string {
     if (str_contains($r, 'Produkt-Target')) return 'Produkt-Targets';
     if (($a['type'] ?? '') === 'campaign_state') return 'Kampagne an/aus';
     if (($a['type'] ?? '') === 'campaign_name') return 'Kampagnenname';
+    if (($a['type'] ?? '') === 'nightrule_group') return 'Nachtregel';
     return 'Aktionen zum Bestätigen';
 }
 function changes(): array {
@@ -152,8 +153,16 @@ function sb_kw_call(string $method, string $path, ?array $body, string $accept):
 }
 
 /** Liest den aktuellen Wert (Gebot, Status oder TOS-%) und das Rohobjekt. */
+function nr_cfg_path(): string { return __DIR__ . '/cron/nightrule_config.json'; }
+/** Nachtregel-Zugehörigkeit einer SP-Anzeigengruppe: Regel-Schlüssel oder '' (keine). */
+function nr_group_rule(string $id): string {
+    $cfg = json_decode((string)@file_get_contents(nr_cfg_path()), true) ?: [];
+    foreach ($cfg['rules'] ?? [] as $k => $r) if (in_array($id, array_map('strval', $r['sp_ad_groups'] ?? []), true)) return (string)$k;
+    return '';
+}
 function ads_current(array $a): array {
     $t = $a['type']; $id = (string)$a['entity_id'];
+    if ($t === 'nightrule_group') return [nr_group_rule($id), []];
     if ($t === 'sb_keyword_bid') {
         $o = sb_kw_call('GET', '/sb/keywords/' . rawurlencode($id), null, 'application/vnd.sbkeyword.v3+json');
         if (empty($o['keywordId'])) fail('Objekt bei Amazon nicht gefunden', 404);
@@ -184,6 +193,15 @@ function apply_value(array $a, $value, array $obj): void {
         $r = sb_kw_call('PUT', '/sb/keywords', [['keywordId' => (int)$id, 'adGroupId' => (int)($obj['adGroupId'] ?? $a['ad_group_id'] ?? 0),
             'campaignId' => (int)($obj['campaignId'] ?? $a['campaign_id'] ?? 0), 'bid' => (float)$value]], 'application/vnd.sbkeywordresponse.v3+json');
         if (($r[0]['code'] ?? '') !== 'SUCCESS') fail('Amazon hat abgelehnt: ' . json_encode($r[0] ?? $r, JSON_UNESCAPED_UNICODE), 502);
+        return;
+    }
+    if ($t === 'nightrule_group') {
+        $fh = fopen(nr_cfg_path(), 'c+'); if (!$fh || !flock($fh, LOCK_EX)) fail('Nachtregel-Konfiguration gesperrt', 503);
+        $cfg = json_decode((string)stream_get_contents($fh), true) ?: [];
+        foreach ($cfg['rules'] as $k => &$r) $r['sp_ad_groups'] = array_values(array_filter(array_map('strval', $r['sp_ad_groups'] ?? []), fn($g) => $g !== $id));
+        unset($r);
+        if ((string)$value !== '') $cfg['rules'][(string)$value]['sp_ad_groups'][] = $id;
+        ftruncate($fh, 0); rewind($fh); fwrite($fh, json_encode($cfg, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT)); fflush($fh); flock($fh, LOCK_UN); fclose($fh);
         return;
     }
     if ($t === 'keyword_bid' || $t === 'keyword_state') {
@@ -221,6 +239,12 @@ function validate(array $a, $value): mixed {
         $v = trim(preg_replace('/\s+/u', ' ', (string)$value));
         if ($v === '' || mb_strlen($v) > 128) fail('Kampagnenname muss 1–128 Zeichen lang sein');
         if (preg_match('/[<>]/', $v)) fail('Kampagnenname darf keine spitzen Klammern enthalten');
+        return $v;
+    }
+    if ($a['type'] === 'nightrule_group') {
+        $v = (string)$value; $cfg = json_decode((string)@file_get_contents(nr_cfg_path()), true) ?: [];
+        if ($v !== '' && !isset($cfg['rules'][$v])) fail('Unbekannte Nachtregel ' . $v);
+        if (!preg_match('/^\d+$/', (string)$a['entity_id'])) fail('Ungültige Anzeigengruppe');
         return $v;
     }
     $h = (int)date('G'); $ns = night_start(); if ($h < HOUR_FROM || $h >= $ns) fail('Ausführung nur zwischen 06:00 und ' . $ns . ':00 Uhr (Nachtregel)');
