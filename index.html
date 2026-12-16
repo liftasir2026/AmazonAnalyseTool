@@ -278,7 +278,7 @@ let OFF_OPEN = new Set(); try { OFF_OPEN = new Set(JSON.parse(localStorage.getIt
 function isOff(p, c) {
   const m = (p.campaign_meta || {})[c.campaign_id];
   const on0 = c.on != null ? c.on : m ? m.state === 'enabled' : null;
-  return on0 == null ? false : campState(p, c.campaign_id, on0, c.off_reason, c.keyword_id, '')[0] === false;
+  return on0 == null ? false : campState(p, c.campaign_id, on0, c.off_reason, c.keyword_id, c.target_id || '')[0] === false;
 }
 const offCount = (p, rows) => rows.filter(c => isOff(p, c)).length;
 const offSort = (p, rows) => rows.slice().sort((a, b) => isOff(p, a) - isOff(p, b));
@@ -294,12 +294,12 @@ function toggleOff(k, btn) {
   const n = t.querySelectorAll(':scope > tbody > tr.isoff, :scope > tr.isoff').length;
   btn.textContent = open ? '▾ ' + n + ' pausierte ausblenden' : '▸ ' + n + ' pausierte anzeigen';
 }
-function campHtml(p, cid, name) {
+function campHtml(p, cid, name, tid) {
   const m = (p.campaign_meta || {})[cid];
   if (!m) return esc(name);
   const l = LOG[m.action_id] || {};
   const nm = (l.status === 'executed' || l.status === 'undone') && l.value ? l.value : name;
-  const pill = onoffBtn(p, cid, m.state === 'enabled', '').trim();
+  const pill = onoffBtn(p, cid, m.state === 'enabled', '', '', tid || '').trim();
   return `${pill} <span>${esc(nm)}</span> <button class="ren" title="Kampagnennamen ändern" onclick="renameCamp('${m.action_id}', this)">✎</button>${plBtn(cid)}${l.status === 'executed' && l.history ? ` <button class="ren" title="Alten Namen wiederherstellen" onclick="undoName('${m.action_id}')">↺</button>` : ''}`;
 }
 /* Kampagne an/aus: Zustand aus der Tagesdatei, überschrieben durch eine Umschaltung im Tool (Protokoll <aid>-st) */
@@ -1146,7 +1146,7 @@ function render(p) {
           <td class="num">${fmtInt(t.impr)}</td><td class="num">${fmtInt(t.clicks)}</td><td class="num">${t.impr ? fmtPct(t.clicks / t.impr * 100) : '–'}</td><td class="num">${t.clicks ? fmtEur(t.cost / t.clicks) : '–'}</td><td class="num">${fmtEur(t.cost)}</td><td class="num">${fmtInt(t.orders)}</td><td class="num">${t.clicks ? fmtPct(t.orders / t.clicks * 100) : '–'}</td><td class="num ${acosClass(t.sales ? t.cost / t.sales * 100 : null, be)}">${t.sales ? fmtPct(t.cost / t.sales * 100) : (t.cost ? '∞' : '–')}</td></tr>`;
         h += `<tr class="camprow"><td colspan="9"><table class="ct${OFF_OPEN.has('pt:' + it.asin) ? ' showoff' : ''}"><tr><th>Variante</th><th>Kampagne</th><th>Art</th><th class="num">Impr.</th><th class="num">Klicks</th><th class="num">CTR</th><th class="num">Ø CPC</th><th class="num">Best.</th><th class="num" title="Conversion = Bestellungen ÷ Klicks">Conv.</th><th class="num">ACOS</th><th class="num">Gebot</th><th></th></tr>` + offSort(p, it.rows).map(c => {
           const x = c.p[PP];
-          return `<tr class="${isOff(p, c) ? 'isoff' : ''}" data-act="${c.action_id}"><td>${esc(c.variant)}</td><td>${campHtml(p, c.campaign_id, c.campaign)}</td><td>${esc(c.expr)}</td>
+          return `<tr class="${isOff(p, c) ? 'isoff' : ''}" data-act="${c.action_id}"><td>${esc(c.variant)}</td><td>${campHtml(p, c.campaign_id, c.campaign, c.target_id)}</td><td>${esc(c.expr)}</td>
             <td class="num">${fmtInt(x.impr)}</td><td class="num">${fmtInt(x.clicks)}</td><td class="num">${fmtPct(x.ctr)}</td><td class="num">${fmtEur(x.cpc)}</td><td class="num">${fmtInt(x.orders)}</td><td class="num">${fmtPct(cvrOf(x.orders, x.clicks))}</td><td class="num ${acosClass(x.acos, be)}">${fmtPct(x.acos)}</td>
             ${bidCell(c.action_id, c.bid)}</tr>`;
         }).join('') + offToggle('pt:' + it.asin, offCount(p, it.rows), 12) + '</table></td></tr>';
