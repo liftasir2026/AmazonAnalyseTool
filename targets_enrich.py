@@ -288,7 +288,11 @@ def main():
     targets = [t for t in all_targets if t['state'] == 'ENABLED']
     entities = {str(t['targetId']): ('target', t) for t in all_targets}
     entities.update({str(k['keywordId']): ('keyword', k) for k in all_kws})
-    rep = report(c, tok, start, end)
+    cached = os.path.join(HERE, 'tmp', 'sp_targeting.json')
+    if '--cached' in sys.argv and os.path.exists(cached):  # nur zum Testen: Bericht vom letzten Lauf wiederverwenden
+        rep = json.load(open(cached))
+    else:
+        rep = report(c, tok, start, end)
     json.dump(rep, open(os.path.join(HERE, 'tmp', 'sp_targeting.json'), 'w'))
     by_tid = {}
     for x in rep:
@@ -380,11 +384,29 @@ def main():
             good = [x for x in cand if x[4]['orders'] and x[4]['acos'] is not None and x[4]['acos'] <= be]
             bad = [x for x in cand if x[4]['cost'] > 0 and (not x[4]['orders'] or (x[4]['acos'] or 0) > be)]
             key_ = lambda x: (-x[4]['clicks'], -x[4]['impr'])
+            # wird nicht ausgespielt: aktiv (Kampagne, Gruppe, Eintrag an), aber kaum Impressionen/Klicks im Zeitraum
+            nd = (datetime.date.fromisoformat(since_d[1]) - datetime.date.fromisoformat(since_d[0])).days + 1
+            thr_i = max(15, round(GR5_MAX_IMPR * nd / 7))
+            main_kw = {(r.get('keyword') or '').lower() for r in (p.get('ranks') or {}).get('rows', [])}
+            idle = []
+            for tid, (kind, e) in entities.items():
+                cm_ = all_camps.get(str(e.get('campaignId'))); gp_ = all_groups.get(str(e.get('adGroupId')))
+                if e.get('state') != 'ENABLED' or not cm_ or cm_['state'] != 'ENABLED' or not gp_ or gp_['state'] != 'ENABLED':
+                    continue
+                ours = all_pads.get(str(e['adGroupId']), set()) & set(variants)
+                if not ours:
+                    continue
+                rows = by_tid.get(tid, [])
+                s_ = summarize(rows, since_d)
+                if s_['impr'] >= thr_i or s_['clicks'] >= GR5_MAX_CLICKS:
+                    continue
+                idle.append((tid, (kind, e), rows, ours, s_))
+            idle_key = lambda x: (0 if (x[1][1].get('keywordText') or '').lower() in main_kw else 1, (live.get(x[0]) or '9999'), x[4]['impr'])
             out = {}
-            for nm, grp in (('good', good), ('bad', bad)):
+            for nm, grp in (('good', good), ('bad', bad), ('idle', idle)):
                 res = []
-                for tid, ent, rows, ours, s_ in sorted(grp, key=key_)[:10]:
-                    r0 = rows[0]
+                for tid, ent, rows, ours, s_ in (sorted(grp, key=idle_key)[:15] if nm == 'idle' else sorted(grp, key=key_)[:10]):
+                    r0 = rows[0] if rows else {}
                     cid = str(ent[1]['campaignId'] if ent else (r0.get('campaignId') or ''))
                     agid = str(ent[1]['adGroupId'] if ent else (r0.get('adGroupId') or ''))
                     camp = all_camps.get(cid)
@@ -402,6 +424,9 @@ def main():
                             'impr': s_['impr'], 'clicks': s_['clicks'], 'ctr': s_['ctr'], 'cpc': s_['cpc'], 'spend': s_['cost'],
                             'orders': s_['orders'], 'sales': s_['sales'], 'acos': s_['acos'], 'cvr': s_['cvr'],
                             'bid': round(float(bid), 2) if bid else None}
+                    if nm == 'idle':
+                        item['live_since'] = live.get(tid)
+                        item['idle_total'] = len(grp)
                     # Klartext: welches Keyword bzw. welches Fremdprodukt
                     if ent and ent[0] == 'keyword':
                         item.update({'kw_text': ent[1]['keywordText'], 'match': ent[1]['matchType'].lower()})

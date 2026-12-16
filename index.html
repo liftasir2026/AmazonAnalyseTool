@@ -218,6 +218,7 @@
     }
   .adpos{display:inline-block;margin-left:4px;padding:0 3px;border-radius:3px;font-size:10px;font-weight:600;color:#7a5b00;background:#fff3c4;vertical-align:1px}
 .adpos.top{color:#1d6b2f;background:#dcf3e1}
+.badtag{margin-left:6px;font-size:10.5px;padding:1px 7px;border-radius:9px;border:1px solid #d9822b;background:rgba(217,130,43,.12);color:#d9822b;cursor:pointer;white-space:nowrap}.badtag:hover{background:rgba(217,130,43,.25)}
 </style>
 </head>
 <body>
@@ -943,6 +944,33 @@ function openTrend(id) {
   el.querySelector('.tm-b').innerHTML = body;
   el.hidden = false;
 }
+/* „lief schlecht“: Episoden aus p.bad_history (Tage in der Liste „Zu teuer“, 14-Tage-Fenster) */
+function badEpisodes(h) {
+  const ds = Object.keys((h && h.days) || {}).sort(); const eps = [];
+  ds.forEach(d => { const e = eps[eps.length - 1]; if (e && (new Date(d) - new Date(e.to)) / 864e5 <= 3) { e.to = d; e.days.push(d); } else eps.push({ from: d, to: d, days: [d] }); });
+  return eps;
+}
+function badTag(p, eid) {
+  const h = (p.bad_history || {})[eid]; const eps = badEpisodes(h); if (!eps.length) return '';
+  const e = eps[eps.length - 1];
+  const txt = 'lief schlecht ' + (e.from === e.to ? dShort(e.from) : dShort(e.from) + '–' + dShort(e.to)) + (eps.length > 1 ? ' (+' + (eps.length - 1) + ')' : '');
+  return ` <button class="badtag" title="Daten aus der Zeit ansehen" onclick="openBad('${esc(String(eid))}')">${txt}</button>`;
+}
+function openBad(eid) {
+  const p = DATA.products.find(x => x.key === current), h = (p.bad_history || {})[eid]; if (!h) return;
+  const be = p.break_even_acos;
+  const what = h.kw_text ? `Keyword ${esc(h.match || '')} <b>${esc(h.kw_text)}</b>` : `<b>${esc(h.name || eid)}</b>`;
+  let body = `<div style="margin-bottom:8px">${what}<div class="muted" style="font-size:12px">${esc(h.campaign || '')}${h.variant ? ' · beworben: ' + esc(h.variant) : ''}</div>
+    <div class="muted" style="font-size:11px;margin-top:4px">Jede Zeile: Stand der Analyse an diesem Tag, Werte der 14 Tage davor. In der Liste „Zu teuer“ = ACOS über der Gewinnschwelle${be ? ' (' + be + ' %)' : ''} oder Kosten ohne Bestellung.</div></div>`;
+  badEpisodes(h).reverse().forEach(e => {
+    body += `<h3 style="margin:12px 0 6px">${e.from === e.to ? dShort(e.from) : dShort(e.from) + ' – ' + dShort(e.to)} <span class="hint">${e.days.length} Tag${e.days.length > 1 ? 'e' : ''} in „Zu teuer“</span></h3><div class="tw"><table><tr><th>Stand</th><th class="num">Impr.</th><th class="num">Klicks</th><th class="num">Ø CPC</th><th class="num">Kosten</th><th class="num">Best.</th><th class="num">Umsatz</th><th class="num">ACOS</th><th class="num">Conv.</th></tr>` +
+      e.days.slice().reverse().map(d => { const x = h.days[d]; return `<tr><td>${dShort(d)}</td><td class="num">${fmtInt(x.impr)}</td><td class="num">${fmtInt(x.clicks)}</td><td class="num">${fmtEur(x.cpc)}</td><td class="num">${fmtEur(x.spend)}</td><td class="num">${fmtInt(x.orders)}</td><td class="num">${fmtEur(x.sales)}</td><td class="num ${acosClass(x.acos, be)}">${x.acos == null && x.spend ? '∞' : fmtPct(x.acos)}</td><td class="num">${fmtPct(x.cvr)}</td></tr>`; }).join('') + `</table></div>`;
+  });
+  const el = document.getElementById('trendModal');
+  el.querySelector('.tm-h').textContent = 'Lief schlecht · ' + (p.name || '');
+  el.querySelector('.tm-b').innerHTML = body;
+  el.hidden = false;
+}
 function closeTrend(e) { if (!e || e.target.id === 'trendModal' || e.target.classList.contains('tm-x')) document.getElementById('trendModal').hidden = true; }
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeTrend(); });
 
@@ -1175,7 +1203,7 @@ function render(p) {
       const [ton, twhy] = campState(p, t.campaign_id, t.on, t.off_reason, t.kind === 'keyword' ? t.entity_id : '', t.kind && t.kind !== 'keyword' ? t.entity_id : ''); const off = ton === false; t = Object.assign({}, t, { off_reason: twhy });
       const st = onoffBtn(p, t.campaign_id, t.on, t.off_reason, t.kind === 'keyword' ? t.entity_id : '', t.kind && t.kind !== 'keyword' ? t.entity_id : '');
       const camp = t.campaign_id && (p.campaign_meta || {})[t.campaign_id] ? campHtml(p, t.campaign_id, t.campaign).replace(/^<(span|button) class="onoff[^>]*>[^<]*<\/(span|button)> /, '') : esc(t.campaign || '');
-      return `<tr class="${off ? 'isoff' : ''}" ${t.action_id ? `data-act="${t.action_id}"` : ''}><td class="wrap">${st}${tWhat(t)}<div style="font-size:11px;margin-top:1px">beworben: <b>${esc(p.name)}${t.variant ? ' ' + esc(t.variant) : ''}</b></div><div class="muted" style="font-size:11px">${camp}${off && t.off_reason ? ' · ' + esc(t.off_reason) : ''}</div></td>
+      return `<tr class="${off ? 'isoff' : ''}" ${t.action_id ? `data-act="${t.action_id}"` : ''}><td class="wrap">${st}${tWhat(t)}${badTag(p, t.entity_id)}${t.live_since ? `<div class="muted" style="font-size:11px">${t.live_since < '2001' ? 'schon vor dem 16.12. aktiv' : 'aktiv seit ' + dShort(t.live_since)}</div>` : ''}<div style="font-size:11px;margin-top:1px">beworben: <b>${esc(p.name)}${t.variant ? ' ' + esc(t.variant) : ''}</b></div><div class="muted" style="font-size:11px">${camp}${off && t.off_reason ? ' · ' + esc(t.off_reason) : ''}</div></td>
         <td class="num">${fmtInt(t.impr)}</td><td class="num">${fmtInt(t.clicks)}</td><td class="num">${fmtPct(t.ctr)}</td><td class="num">${fmtEur(t.cpc)}</td><td class="num">${fmtEur(t.spend)}</td><td class="num">${fmtInt(t.orders)}</td><td class="num ${acosClass(t.acos, be)}">${t.acos == null && t.spend ? '∞' : fmtPct(t.acos)}</td><td class="num">${fmtPct(t.cvr)}</td>
         ${t.action_id ? bidCell(t.action_id, t.bid) : `<td class="num">${fmtEur(t.bid)}</td><td></td>`}</tr>`;
     }).join('') || '<tr><td colspan="11" class="muted">Keine Einträge.</td></tr>') +
@@ -1184,7 +1212,8 @@ function render(p) {
   const per = tbp[TPERIOD] ? TPERIOD : '14';
   const plab = Object.fromEntries(PERIODS);
   h += `<h2>Keywords &amp; Targets <span class="hint">Zeitraum:</span> ${PERIODS.map(([x]) => pBtn(p, x, plab[x], x === per, !tbp[x])).join(' ')}</h2>${per === '1' ? YDISC : ''}`;
-  h += tTable(tbp[per].good, 'Läuft gut', 'Top 10 nach Klicks · ACOS ≤ Gewinnschwelle · ' + plab[per]) + tTable(tbp[per].bad, 'Zu teuer', 'Top 10 nach Klicks · ACOS über Gewinnschwelle oder ohne Bestellung · ' + plab[per]);
+  h += tTable(tbp[per].good, 'Läuft gut', 'Top 10 nach Klicks · ACOS ≤ Gewinnschwelle · ' + plab[per]) + tTable(tbp[per].bad, 'Zu teuer', 'Top 10 nach Klicks · ACOS über Gewinnschwelle oder ohne Bestellung · ' + plab[per])
+    + (tbp[per].idle ? tTable(tbp[per].idle, 'Wird nicht ausgespielt', 'aktiv, aber kaum Impressionen/Klicks (unter 100 Impr. je 7 Tage, unter 3 Klicks) · Hauptkeywords zuerst · ' + plab[per] + (tbp[per].idle.length && tbp[per].idle[0].idle_total > tbp[per].idle.length ? ' · ' + tbp[per].idle.length + ' von ' + tbp[per].idle[0].idle_total : '') + ' · Gebot erhöhen schlägt GR-5 vor') : '');
   h += `<div class="muted" style="font-size:11px;margin-top:4px">Alle Kampagnen inkl. pausierter (an/aus = Kampagne, Anzeigengruppe und Keyword/Target aktiv). Gebot speichern gilt sofort bei Amazon (06–22 Uhr, max. ±30 % pro Schritt, 0,10–3,00 €). ✎ ändert den Kampagnennamen bei Amazon.</div>`;
 
   // Konkurrenz
