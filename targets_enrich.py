@@ -165,6 +165,13 @@ GR3_TOS_MAX = 10.0      # Anteil oben in der Suche (14 T.) unter 10 %
 GR3_MIN_ORDERS = 3      # mindestens 3 Bestellungen in 14 T.
 GR3_ACOS_GAP = 5        # ACOS 14 T. mindestens 5 Punkte unter der Gewinnschwelle
 GR3_AD_SHARE = 12.5     # Werbeanteil-Grenze (TACOS 7 T.): darüber nur die 3 besten Targets
+GR5_MAX_IMPR = 100      # GR-5: unter 100 Impressionen in 7 T. = wird kaum ausgespielt
+GR5_MAX_CLICKS = 3      # … und weniger als 3 Klicks
+GR5_MIN_LIVE_DAYS = 7   # erst nach 7 Tagen durchgehend aktiv bewerten
+BID_MAX_GR5 = 3.00      # absolute Obergrenze wie im Tool
+GR5_STEP = 0.20         # Gebot +20 %
+GR5_MAX = 5             # höchstens 5 Vorschläge je Artikel (3 bei Werbeanteil > 12,5 %)
+LIVE_SINCE = os.path.join(HERE, 'data', 'live_since.json')
 
 
 def de(v, n=1):
@@ -298,6 +305,19 @@ def main():
                         day_bid[k_.split(':', 1)[1]] = float(v_['day'])
     except Exception:
         pass
+    # GR-5: seit wann ist jedes Keyword/Target durchgehend aktiv (Kampagne, Anzeigengruppe und Eintrag an)?
+    try:
+        live_old = json.load(open(LIVE_SINCE))
+    except Exception:
+        live_old = None
+    live = {}
+    for tid, (kind, e) in entities.items():
+        cm_ = all_camps.get(str(e.get('campaignId'))); gp_ = all_groups.get(str(e.get('adGroupId')))
+        if e.get('state') == 'ENABLED' and cm_ and cm_['state'] == 'ENABLED' and gp_ and gp_['state'] == 'ENABLED':
+            # erster Lauf: alles als „schon länger aktiv“ annehmen
+            live[tid] = (live_old or {}).get(tid) or ('2000-01-01' if live_old is None else file_date)
+    json.dump(live, open(LIVE_SINCE, 'w'))
+    live_cut = (datetime.date.fromisoformat(file_date) - datetime.timedelta(days=GR5_MIN_LIVE_DAYS)).isoformat()
     for p in data['products']:
         pc = next((x for x in conf['products'] if x['key'] == p['key']), None)
         if not pc:
@@ -463,6 +483,71 @@ def main():
             p['actions'].append(a)
         if gr3:
             print(p['key'], 'GR-3:', len(gr3), 'Erhöhungen vorgeschlagen')
+
+        # --- GR-5: aktiv, aber kaum ausgespielt (zu wenig Daten) → Gebot erhöhen (Vorschlag zum Bestätigen)
+        p['actions'] = [a for a in p['actions'] if a.get('rule') != 'GR-5']
+        busy = {str(a.get('entity_id')) for a in p['actions'] if not a.get('inline')}
+        k_ = p.get('kpis') or {}
+        price = (k_.get('sales_7d') / k_['units_7d']) if k_.get('units_7d') else None
+        cvr = (k_.get('cvr_14d') or 30) / 100
+        cap5 = round(min(BID_MAX_GR5, price * cvr * be / 100), 2) if price else None
+        gr5, at_cap = [], 0
+        for tid, (kind, e) in entities.items():
+            if e.get('state') != 'ENABLED' or tid in busy or tid in changed or offer:
+                continue
+            cmp_ = all_camps.get(str(e.get('campaignId'))); grp = all_groups.get(str(e.get('adGroupId')))
+            if not cmp_ or cmp_['state'] != 'ENABLED' or not grp or grp['state'] != 'ENABLED':
+                continue
+            if not (all_pads.get(str(e['adGroupId']), set()) & set(variants)):
+                continue
+            if 'PROTECT' in cmp_['name'].upper():
+                continue  # Marken-/Schutzkampagnen haben naturgemäß wenig Volumen
+            if kind == 'target' and not any(x.get('type') in ('ASIN_SAME_AS', 'ASIN_EXPANDED_FROM') for x in e.get('expression') or []):
+                continue  # Auto-/Kategorie-Targets nicht
+            since_live = live.get(tid)
+            if not since_live or since_live > live_cut:
+                continue
+            s7 = summarize(by_tid.get(tid, []), since['7'])
+            if s7['impr'] >= GR5_MAX_IMPR or s7['clicks'] >= GR5_MAX_CLICKS:
+                continue
+            kw = (e.get('keywordText') or '').lower()
+            if kind == 'keyword' and kw in top4:
+                continue
+            bid = e.get('bid') or grp.get('defaultBid')
+            if not bid:
+                continue
+            bid = day_bid.get(tid, float(bid))
+            if not cap5 or bid >= cap5 - 0.005:
+                at_cap += 1
+                continue
+            new = round(min(bid * (1 + GR5_STEP), cap5), 2)
+            if new < round(bid * 1.05, 2):
+                at_cap += 1
+                continue
+            if kind == 'keyword':
+                label = f"{e['keywordText']} [{e['matchType'].lower()}]"
+            else:
+                ae = next((x for x in e.get('expression') or [] if x.get('type') in ('ASIN_SAME_AS', 'ASIN_EXPANDED_FROM')), None)
+                label = f"ASIN {str(ae['value']).upper()}"
+                cm = comp_of(p).get(str(ae['value']).upper())
+                if cm and (cm.get('brand') or cm.get('product_name')):
+                    label += f" ({cm.get('brand') or cm.get('product_name')})"
+            in_top10 = kind == 'keyword' and kw in {(r.get('keyword') or '').lower() for r in (p.get('ranks') or {}).get('rows', [])}
+            gr5.append(((0 if in_top10 else 1), s7['impr'], {'type': f"{kind}_bid", 'entity_id': tid, 'campaign_id': str(e['campaignId']), 'label': label,
+                        'campaign_name': cmp_['name'], 'old_value': round(bid, 2), 'new_value': new, 'rule': 'GR-5',
+                        'priority': 'mittel' if in_top10 else 'niedrig',
+                        'reason': (f"GR-5: läuft seit mind. {GR5_MIN_LIVE_DAYS} Tagen, aber kaum ausgespielt – 7 T. {s7['impr']} Impressionen, "
+                                   f"{s7['clicks']} Klicks → zu wenig Daten; Gebot +{round((new / bid - 1) * 100)} % "
+                                   f"(Obergrenze {de(cap5, 2)} € = Ø Preis {de(price, 2)} € × Conversion {de(cvr * 100)} % × Gewinnschwelle {be:.0f} %)")}))
+        gr5.sort(key=lambda x: (x[0], x[1]))
+        lim = 3 if (tacos is not None and tacos > GR3_AD_SHARE) else GR5_MAX
+        for i, (_, _, a) in enumerate(gr5[:lim], 1):
+            a['id'] = f"{file_date}-{p['key']}-gr5{i}"
+            if len(gr5) > lim:
+                a['reason'] += f"; {len(gr5)} Kandidaten, die {lim} wichtigsten"
+            p['actions'].append(a)
+        if gr5 or at_cap:
+            print(p['key'], 'GR-5:', min(len(gr5), lim), 'von', len(gr5), 'vorgeschlagen,', at_cap, 'schon an der Obergrenze')
 
         # --- 7 T. für die Kampagnen in der Ranking-Tabelle: ohne gestern (Attribution unvollständig),
         #     also die 7 Tage bis einschließlich vorgestern
