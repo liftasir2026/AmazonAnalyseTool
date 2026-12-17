@@ -11,7 +11,7 @@ import ads_daily as A
 
 PAIRS = [  # (Name, neue Anzeige, alte Anzeige, Kampagne die bei Freigabe eingeschaltet wird)
     ('Kamin', '304059477293717', '528686456144607', None),
-    ('Etikett', '499123029127215', '548415071678449', '52014049107621'),  # Freigabe Lif 17.12.2026
+    ('Etikett', '499123029127215', '548415071678449', None),  # 2er-Anzeige am 17.12. direkt pausiert
 ]
 M = 'application/vnd.sbadresource.v4+json'
 MC = 'application/vnd.sbcampaignresource.v4+json'
