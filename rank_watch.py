@@ -45,6 +45,10 @@ def main():
         p['recommendations'] = [r for r in p.get('recommendations', []) if r.get('source') != 'rank_watch']
         p['actions'] = [a for a in p.get('actions', []) if '-rk' not in str(a.get('id', ''))]
         rows = (p.get('ranks') or {}).get('rows') or []
+        try:
+            noads = {k.lower() for k in (json.load(open(os.path.join(HERE, 'data', 'keyword_flags.json'))).get('flags') or {}).get(p['key'], {})}
+        except (OSError, ValueError):
+            noads = set()
         be = p.get('break_even_acos') or c.get('break_even_acos') or 30
         other = {str(a.get('entity_id')): a for a in p['actions'] if not a.get('inline') and a.get('entity_id')}
         fell, near, n = [], [], 0
@@ -68,6 +72,8 @@ def main():
             else:
                 continue
             kw = row['keyword']
+            if kw.lower() in noads:
+                continue  # bewusst nicht beworben (data/keyword_flags.json)
             exact = sorted([x for x in row.get('campaigns', []) if x['match'] == 'exact' and not x['similar']], key=lambda x: x['variant'])
             on = [x for x in exact if x['on']]
             lever, act = '', None

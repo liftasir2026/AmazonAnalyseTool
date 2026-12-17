@@ -218,6 +218,7 @@
     }
   .adpos{display:inline-block;margin-left:4px;padding:0 3px;border-radius:3px;font-size:10px;font-weight:600;color:#7a5b00;background:#fff3c4;vertical-align:1px}
 .adpos.top{color:#1d6b2f;background:#dcf3e1}
+.noadtag{margin-left:6px;font-size:10.5px;padding:1px 7px;border-radius:9px;border:1px solid var(--muted,#888);background:rgba(128,128,128,.12);color:inherit;cursor:pointer;white-space:nowrap;font-weight:400}.noadtag:hover{background:rgba(128,128,128,.25)}
 .badtag{margin-left:6px;font-size:10.5px;padding:1px 7px;border-radius:9px;border:1px solid #d9822b;background:rgba(217,130,43,.12);color:#d9822b;cursor:pointer;white-space:nowrap}.badtag:hover{background:rgba(217,130,43,.25)}
 .todaybox .td-note.td-share{opacity:1;display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;justify-content:space-between}.todaybox .td-btn.warn{background:#d9534f;color:#fff}.todaybox .td-btn.warn:hover{background:#c9302c}.paused-note{color:#d9822b;font-weight:600}
 </style>
@@ -270,7 +271,9 @@ function openLog(i) {
 }
 let PAUSED = {};
 async function loadPaused() { try { const r = await (await fetch('api.php?action=pause_status&ts=' + Date.now())).json(); PAUSED = r.paused || {}; } catch (e) { PAUSED = {}; } }
-async function loadLog() { await loadChanges(); await loadPaused(); try { const r = await (await fetch('api.php?action=state&ts=' + Date.now())).json(); LOG = r.log || {}; } catch (e) { LOG = {}; } }
+let KWF = {};
+async function loadKwFlags() { try { KWF = (await (await fetch('data/keyword_flags.json?ts=' + Date.now())).json()).flags || {}; } catch (e) { KWF = {}; } }
+async function loadLog() { await loadChanges(); await loadPaused(); await loadKwFlags(); try { const r = await (await fetch('api.php?action=state&ts=' + Date.now())).json(); LOG = r.log || {}; } catch (e) { LOG = {}; } }
 function orgHtml(m) {
   if (m.organic_purchases == null) return '';
   const rk = m.organic_rank_avg != null ? ` · Ø Rang ${String(m.organic_rank_avg).replace('.', ',')}` : '';
@@ -963,6 +966,17 @@ function badTag(p, eid) {
   const txt = 'lief schlecht ' + (e.from === e.to ? dShort(e.from) : dShort(e.from) + '–' + dShort(e.to)) + (eps.length > 1 ? ' (+' + (eps.length - 1) + ')' : '');
   return ` <button class="badtag" title="Daten aus der Zeit ansehen" onclick="openBad('${esc(String(eid))}')">${txt}</button>`;
 }
+function openNoAds(key, kw) {
+  const f = (KWF[key] || {})[kw]; if (!f) return;
+  const p = DATA.products.find(x => x.key === key) || {};
+  const el = document.getElementById('trendModal');
+  el.querySelector('.tm-h').textContent = 'Nicht beworben · ' + kw;
+  el.querySelector('.tm-b').innerHTML = `<p style="margin:0 0 10px"><b>${esc(kw)}</b> bleibt in der Ranking-Liste, wird aber seit ${dShort(f.since)} bewusst nicht mehr beworben. Die Analyse schlägt dafür keine Gebote oder Kampagnen vor.</p>
+    <h3 style="margin:10px 0 4px">Warum</h3><p style="margin:0">${esc(f.reason || '')}</p>
+    ${f.action ? `<h3 style="margin:12px 0 4px">Was geändert wurde</h3><p style="margin:0">${esc(f.action)}</p>` : ''}
+    <p class="muted" style="font-size:12px;margin-top:12px">Wieder bewerben: im Chat Bescheid geben, dann wird die Markierung entfernt.</p>`;
+  el.hidden = false;
+}
 function openBad(eid) {
   const p = DATA.products.find(x => x.key === current), h = (p.bad_history || {})[eid]; if (!h) return;
   const be = p.break_even_acos;
@@ -1175,7 +1189,8 @@ function render(p) {
   r.rows.slice().sort((x, y) => (y.market?.searches ?? -1) - (x.market?.searches ?? -1)).forEach(row => {
     const m = row.market;
     const kwEnts = chOf(new Set((row.campaigns || []).map(c => String(c.keyword_id))));
-    h += `<tr class="kwrow ${kwEnts.some(c => c.status === 'executed' && isRecent(c)) ? 'waschg' : ''}"><td><b>${esc(row.keyword)}</b>${row.variants && Object.keys(row.variants).length > 1 ? ' <span class="muted" style="font-size:11px">1er</span>' : ''}${kwEnts.some(c => c.status === 'executed' && isRecent(c)) ? '<span class="chg">geändert</span>' : ''}${logBtn('Keyword „' + row.keyword + '“', kwEnts)}</td>`;
+    const nf = (KWF[p.key] || {})[row.keyword];
+    h += `<tr class="kwrow ${kwEnts.some(c => c.status === 'executed' && isRecent(c)) ? 'waschg' : ''}${nf ? ' noads' : ''}"><td><b>${esc(row.keyword)}</b>${nf ? `<button class="noadtag" title="Warum wird das nicht beworben?" onclick="openNoAds('${esc(p.key)}', '${esc(row.keyword).replace(/'/g, '&#39;')}')">⚑ ${esc(nf.label || 'nicht beworben')}</button>` : ''}${row.variants && Object.keys(row.variants).length > 1 ? ' <span class="muted" style="font-size:11px">1er</span>' : ''}${kwEnts.some(c => c.status === 'executed' && isRecent(c)) ? '<span class="chg">geändert</span>' : ''}${logBtn('Keyword „' + row.keyword + '“', kwEnts)}</td>`;
     row.organic.forEach((v, i) => {
       let prev = null; for (let j = i - 1; j >= 0; j--) if (row.organic[j] != null) { prev = row.organic[j]; break; }
       h += rankCell(v, prev, (row.ads || [])[i]).replace('<td class="num', i === row.organic.length - 1 ? '<td class="num today' : '<td class="num');

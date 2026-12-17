@@ -21,6 +21,13 @@ M = {'campaign': 'application/vnd.spCampaign.v3+json', 'adgroup': 'application/v
 TITLES = os.path.join(HERE, 'data', 'asin_titles.json')
 
 
+
+def _kw_flags():
+    try:
+        return json.load(open(os.path.join(HERE, 'data', 'keyword_flags.json'))).get('flags') or {}
+    except (OSError, ValueError):
+        return {}
+
 def comp_of(p):
     return {x.get('asin'): x for x in p.get('competitors') or []}
 
@@ -457,6 +464,7 @@ def main():
         busy = {str(a.get('entity_id')) for a in p['actions'] if not a.get('inline')}
         rules_now = json.load(open(os.path.join(HERE, 'data', 'business_rules.json'))).get('current') or []
         offer = any(c.get('rule') == 'GR-1' and c.get('product') == p['key'] for c in rules_now)
+        noads = {k.lower() for k in (_kw_flags().get(p['key']) or {})}
         top4 = {(r.get('keyword') or '').lower() for r in (p.get('ranks') or {}).get('rows', [])
                 if isinstance(r.get('organic'), (int, float)) and r['organic'] <= 4}
         gr3 = []
@@ -468,6 +476,8 @@ def main():
             grp = all_groups.get(str(e.get('adGroupId')))
             if not cmp_ or cmp_['state'] != 'ENABLED' or not grp or grp['state'] != 'ENABLED' or 'PROTECT' in cmp_['name'].upper() and ent[0] == 'keyword':
                 continue
+            if (e.get('keywordText') or '').lower() in noads:
+                continue  # bewusst nicht beworben (data/keyword_flags.json)
             s14, s7 = summarize(rows, since['14']), summarize(rows, since['7'])
             if (s14['orders'] < GR3_MIN_ORDERS or s14['acos'] is None or s14['acos'] > be - GR3_ACOS_GAP
                     or s14['tos'] is None or s14['tos'] >= GR3_TOS_MAX or not s7['orders'] or (s7['acos'] or 999) > be):
@@ -527,6 +537,8 @@ def main():
                 continue
             if 'PROTECT' in cmp_['name'].upper():
                 continue  # Marken-/Schutzkampagnen haben naturgemäß wenig Volumen
+            if (e.get('keywordText') or '').lower() in {k.lower() for k in (_kw_flags().get(p['key']) or {})}:
+                continue  # bewusst nicht beworben (data/keyword_flags.json)
             if kind == 'target' and not any(x.get('type') in ('ASIN_SAME_AS', 'ASIN_EXPANDED_FROM') for x in e.get('expression') or []):
                 continue  # Auto-/Kategorie-Targets nicht
             since_live = live.get(tid)
