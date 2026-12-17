@@ -439,6 +439,9 @@ async function loadDay(day) {
   try { DATA = await (await fetch(f + '?ts=' + Date.now())).json(); }
   catch (e) { document.getElementById('panel').innerHTML = '<div class="empty">Noch keine Daten vorhanden.</div>'; return; }
   const tabs = document.getElementById('tabs');
+  const ORD = ['etikett', 'impraeg', 'kamin', 'kamin2er', 'grill', 'schimmel'];  // Reihenfolge nach Wichtigkeit (Lif, 17.12.)
+  const rk = k => { const i = ORD.indexOf(k); return i < 0 ? 99 : i; };
+  DATA.products.sort((a, b) => rk(a.key) - rk(b.key));
   tabs.innerHTML = DATA.products.map(p => `<button data-k="${p.key}">${esc(p.name)}</button>`).join('') + `<button data-k="nightrule">🌙 Nachtregel</button><button data-k="rules">📘 Geschäftsregeln</button><button data-k="tests">🧪 Tests</button>`;
   tabs.querySelectorAll('button').forEach(b => b.onclick = () => show(b.dataset.k));
   let saved = null; try { saved = localStorage.getItem('analyse_tab'); } catch (e) {}
