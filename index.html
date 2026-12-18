@@ -454,10 +454,10 @@ async function loadDay(day) {
   const ORD = ['etikett', 'impraeg', 'kamin', 'kamin2er', 'grill', 'schimmel'];  // Reihenfolge nach Wichtigkeit (Lif, 17.12.)
   const rk = k => { const i = ORD.indexOf(k); return i < 0 ? 99 : i; };
   DATA.products.sort((a, b) => rk(a.key) - rk(b.key));
-  tabs.innerHTML = DATA.products.map(p => `<button data-k="${p.key}">${esc(p.name)}</button>`).join('') + `<button data-k="nightrule">🌙 Nachtregel</button><button data-k="rules">📘 Geschäftsregeln</button><button data-k="tests">🧪 Tests</button>`;
+  tabs.innerHTML = DATA.products.map(p => `<button data-k="${p.key}">${esc(p.name)}</button>`).join('') + `<button data-k="nightrule">🌙 Nachtregel</button><button data-k="rules">📘 Geschäftsregeln</button><button data-k="tests">🧪 Tests</button><button data-k="brand">🏷️ Marke</button>`;
   tabs.querySelectorAll('button').forEach(b => b.onclick = () => show(b.dataset.k));
   let saved = null; try { saved = localStorage.getItem('analyse_tab'); } catch (e) {}
-  show(saved === 'nightrule' || saved === 'rules' || saved === 'tests' || DATA.products.some(p => p.key === saved) ? saved : (current && DATA.products.some(p => p.key === current) ? current : DATA.products[0].key));
+  show(saved === 'nightrule' || saved === 'rules' || saved === 'tests' || saved === 'brand' || DATA.products.some(p => p.key === saved) ? saved : (current && DATA.products.some(p => p.key === current) ? current : DATA.products[0].key));
 }
 
 // ---------- Tests (z. B. Preisänderungen): Vorher/Nachher je 7 Tage, Störfaktoren aus dem Änderungsprotokoll ----------
@@ -519,6 +519,41 @@ function tDelta(a, b, lowerBetter, places) {
   const good = lowerBetter ? diff < 0 : diff > 0;
   return `<span class="${good ? 'green' : 'red'}">${diff > 0 ? '+' : ''}${rel != null ? rel.toLocaleString('de-DE', { maximumFractionDigits: 0 }) + ' %' : ''}</span>`;
 }
+// 🏷️ Marke: alle Marken-Kampagnen (Suche nach ONELIQIT) über alle Artikel – Daten aus brand_report.py (data/brand.json)
+let BRAND = null, BRAND_P = '7';
+async function renderBrand() {
+  const panel = document.getElementById('panel');
+  if (!BRAND) { try { BRAND = await (await fetch('data/brand.json?ts=' + Date.now())).json(); } catch (e) { BRAND = null; } }
+  if (!BRAND) { panel.innerHTML = '<div class="empty">Noch keine Marken-Daten – sie kommen mit dem nächsten Tageslauf.</div>'; return; }
+  const P = BRAND_P, e2 = v => v == null ? '–' : v.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €';
+  const n0 = v => v == null ? '–' : Math.round(v).toLocaleString('de-DE'), pc = v => v == null ? '–' : String(v).replace('.', ',') + ' %';
+  const t = BRAND.totals[P] || {}, per = BRAND.periods[P] || [];
+  let h = `<h2>🏷️ Marke <span class="hint">Alle Kampagnen, die nur bei Suchen nach ONELIQIT laufen (SP-Phrase je Artikel und SB-Banner mit allen 1ern). Ziel: Wer unsere Marke sucht, sieht oben unsere Produkte – nicht die der Konkurrenz. Stand ${esc(BRAND.generated)}</span></h2>`;
+  h += `<div style="margin:6px 0 10px">` + ['7', '14', '30'].map(d => `<button class="td-btn" style="${d === P ? 'font-weight:700;outline:2px solid var(--accent,#E8B547)' : ''}" onclick="BRAND_P='${d}';renderBrand()">${d} Tage</button>`).join(' ') + ` <span class="hint">${esc(per[0] || '')} – ${esc(per[1] || '')}</span></div>`;
+  h += `<div class="kpiwrap"><div class="kpis">
+    <div class="kpi"><div class="l">Werbekosten</div><div class="v">${e2(t.cost)}</div><div class="s">${n0(t.clicks)} Klicks · CPC ${e2(t.cpc)}</div></div>
+    <div class="kpi"><div class="l">Werbeumsatz</div><div class="v">${e2(t.sales)}</div><div class="s">${n0(t.orders)} Bestellungen · CVR ${pc(t.cvr)}</div></div>
+    <div class="kpi"><div class="l">ACOS</div><div class="v">${pc(t.acos)}</div><div class="s">Marken-Suchen sind meist günstig – über 20 % lohnt ein Blick</div></div>
+    <div class="kpi"><div class="l">Impressionen</div><div class="v">${n0(t.impr)}</div><div class="s">CTR ${pc(t.ctr)}</div></div>
+  </div></div>`;
+  h += `<h3>Kampagnen</h3><table><tr><th>Kampagne</th><th>Typ</th><th>Artikel</th><th>Status</th><th>Budget</th><th>Impr.</th><th>Klicks</th><th>Kosten</th><th>Umsatz</th><th>Best.</th><th>ACOS</th><th>CPC</th></tr>`;
+  for (const c of BRAND.campaigns) {
+    const m = c.p[P] || {}, on = c.state === 'enabled';
+    const ads = (c.ads || []).map(a => `<div class="hint">Anzeige: ${esc(a.name || '')} – ${esc((a.asins || []).join(', '))} (${esc(a.status || a.state)})</div>`).join('');
+    h += `<tr style="${on ? '' : 'opacity:.55'}"><td>${esc(c.name)}${ads}</td><td>${c.type}</td><td>${esc(c.product)}</td><td>${on ? '🟢 an' : '⏸ aus'}</td><td>${e2(c.budget)}</td><td>${n0(m.impr)}</td><td>${n0(m.clicks)}</td><td>${e2(m.cost)}</td><td>${e2(m.sales)}</td><td>${n0(m.orders)}</td><td>${pc(m.acos)}</td><td>${e2(m.cpc)}</td></tr>`;
+  }
+  h += `</table>`;
+  const st = BRAND.search_terms || [], bad = st.filter(x => !x.brand);
+  h += `<h3>Suchbegriffe der SP-Marken-Kampagnen <span class="hint">${esc((BRAND.search_terms_period || []).join(' – '))}${bad.length ? ` · <b style="color:var(--red)">${bad.length} ohne Markennamen</b> – der Marken-Wächter schlägt sie im Artikel-Tab als „negativ exakt“ vor` : ' · alle mit Markennamen ✓'}</span></h3>`;
+  if (!st.length) h += `<div class="empty">Noch keine Suchbegriffe.</div>`;
+  else {
+    h += `<table><tr><th>Suchbegriff</th><th>Marke?</th><th>Klicks</th><th>Kosten</th><th>Umsatz</th><th>Best.</th><th>ACOS</th><th>Kampagne</th></tr>`;
+    for (const x of st) h += `<tr${x.brand ? '' : ' style="background:rgba(229,32,42,.08)"'}><td>${esc(x.term)}</td><td>${x.brand ? '✓' : '✗ ohne Marke'}</td><td>${n0(x.clicks)}</td><td>${e2(x.cost)}</td><td>${e2(x.sales)}</td><td>${n0(x.orders)}</td><td>${pc(x.acos)}</td><td class="hint">${esc(x.campaigns.join(', '))}</td></tr>`;
+    h += `</table>`;
+  }
+  panel.innerHTML = h;
+}
+
 async function renderTests(msg) {
   const panel = document.getElementById('panel');
   if (!TESTS || msg) { try { const r = await (await fetch('api.php?action=tests&ts=' + Date.now())).json(); TESTS = r.tests || []; } catch (e) { TESTS = []; } }
@@ -673,7 +708,7 @@ const PL_ST = { LEGACY_FOR_SALES: 'Dynamisch – nur senken', AUTO_FOR_SALES: 'D
 const PL_SH = { LEGACY_FOR_SALES: '↓', AUTO_FOR_SALES: '↕', MANUAL: 'fest' };
 function loadPL() {
   if (!PLLOAD) PLLOAD = fetch('api.php?action=placements&ts=' + Date.now()).then(r => r.json()).then(r => {
-    if (r.ok) { PLMAP = {}; r.campaigns.forEach(c => PLMAP[c.campaign_id] = c); if (current !== 'nightrule' && current !== 'rules' && current !== 'tests' && DATA) show(current); }
+    if (r.ok) { PLMAP = {}; r.campaigns.forEach(c => PLMAP[c.campaign_id] = c); if (current !== 'nightrule' && current !== 'rules' && current !== 'tests' && current !== 'brand' && DATA) show(current); }
   }).catch(() => {});
   return PLLOAD;
 }
@@ -737,6 +772,7 @@ function show(key) {
   if (key === 'nightrule') { renderNR(); return; }
   if (key === 'rules') { renderBR(); return; }
   if (key === 'tests') { renderTests(); return; }
+  if (key === 'brand') { renderBrand(); return; }
   loadPL();
   const p = DATA.products.find(x => x.key === key);
   LOGSETS = [];

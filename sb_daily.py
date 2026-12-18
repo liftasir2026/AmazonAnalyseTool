@@ -68,6 +68,8 @@ def main():
         if 'video' in str(ad.get('adType', '') + str(cr.get('type', ''))).lower() or cr.get('videoAssetIds'):
             video[cid] = True
     camp_key = {cid: max(v, key=v.get) for cid, v in votes.items()}
+    # Marken-Kampagnen über alle Artikel (z. B. ONELIQIT_PROTECT_SB_…_Marke) keinem Artikel zurechnen – eigener Tab „Marke“
+    camp_key = {cid: k for cid, k in camp_key.items() if not str((camps.get(cid) or {}).get('name', '')).endswith('_Marke')}
 
     rows = None
     for _ in range(180):  # bis zu ~30 Minuten

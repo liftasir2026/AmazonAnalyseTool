@@ -55,7 +55,7 @@ def data_names(only_data, today):
             continue
         if only_data and name not in ('latest.json', 'index.json', 'history.json', 'today.json', 'unit_costs.json', 'business_rules.json', 'keyword_flags.json', f'{today}.json',
                                          # Zwischenspeicher, damit der Cloud-Lauf sie per sync_down.py wiederbekommt
-                                         'sp_sessions_cache.json', 'live_since.json', 'bad_history.json', 'ads_daily.json', 'sb_daily.json', 'sqp_cache.json', 'ads_month.json', 'asin_titles.json', 'month.json'):
+                                         'sp_sessions_cache.json', 'live_since.json', 'bad_history.json', 'ads_daily.json', 'sb_daily.json', 'brand.json', 'sqp_cache.json', 'ads_month.json', 'asin_titles.json', 'month.json'):
             continue
         yield name
 
