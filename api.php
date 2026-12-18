@@ -508,6 +508,32 @@ function exact_exists(string $text): ?string {
     return null;
 }
 
+// ---------- Marken-Wächter: Suchbegriff als negativ exakt in die Marken-Kampagne ----------
+const MEDIA_CNEG = 'application/vnd.spCampaignNegativeKeyword.v3+json';
+if (($a['type'] ?? '') === 'add_negative') {
+    $text = trim((string)($a['keyword_text'] ?? ''));
+    if ($text === '' || empty($a['campaign_id'])) fail('Ungültige Aktion');
+    if ($op === 'reject') {
+        if (($log['status'] ?? '') === 'executed') fail('Bereits ausgeführt – bitte „Rückgängig“ nutzen');
+        out(['ok' => true, 'entry' => log_write($id, ['status' => 'rejected', 'message' => 'abgelehnt'])]);
+    }
+    if ($op === 'execute') {
+        if (($log['status'] ?? '') === 'executed') fail('Bereits ausgeführt');
+        $r = ads('POST', '/sp/campaignNegativeKeywords', MEDIA_CNEG, ['campaignNegativeKeywords' => [['campaignId' => (string)$a['campaign_id'], 'keywordText' => $text, 'matchType' => 'NEGATIVE_EXACT', 'state' => 'ENABLED']]]);
+        $nid = $r['campaignNegativeKeywords']['success'][0]['campaignNegativeKeywordId'] ?? null;
+        if (!$nid) fail('Amazon hat abgelehnt: ' . json_encode($r['campaignNegativeKeywords']['error'] ?? $r, JSON_UNESCAPED_UNICODE), 502);
+        out(['ok' => true, 'entry' => log_write($id, ['status' => 'executed', 'value' => 'negativ exakt', 'previous' => null, 'created' => ['negative_id' => (string)$nid],
+            'message' => '„' . $text . '“ negativ exakt in ' . ($a['campaign_name'] ?? 'Kampagne')])]);
+    }
+    if ($op === 'undo') {
+        if (($log['status'] ?? '') !== 'executed') fail('Nur ausgeführte Aktionen können zurückgenommen werden');
+        $nid = $log['created']['negative_id'] ?? '';
+        if ($nid !== '') ads('POST', '/sp/campaignNegativeKeywords/delete', MEDIA_CNEG, ['campaignNegativeKeywordIdFilter' => ['include' => [$nid]]]);
+        out(['ok' => true, 'entry' => log_write($id, ['status' => 'undone', 'message' => 'Negativ-Keyword entfernt'])]);
+    }
+    fail('Unbekannte Aktion');
+}
+
 if (($a['type'] ?? '') === 'create_exact') {
     $text = trim((string)$a['keyword_text']);
     if ($text === '' || preg_match('/^b0[a-z0-9]{8}$/i', $text)) fail('Ungültiger Suchbegriff');

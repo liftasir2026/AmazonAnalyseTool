@@ -389,6 +389,18 @@ function actionsHtml(p) {
   if (!acts.length) return '<div class="muted">Keine Aktionen vorgeschlagen.</div>';
   return acts.map(a => {
     const l = LOG[a.id] || {}; const st = l.status;
+    if (a.type === 'add_negative') {
+      const done = st === 'executed' || st === 'rejected' || st === 'undone';
+      const s = a.stats || {};
+      const stTxt = { executed: 'eingetragen', rejected: 'abgelehnt', undone: 'zurückgenommen', error: 'Fehler' }[st];
+      const buttons = st === 'executed' ? `<button class="btn" onclick="act('undo','${a.id}')">Rückgängig</button>`
+        : done ? '' : `<button class="btn ok" onclick="act('execute','${a.id}')">Negativ eintragen</button><button class="btn" onclick="act('reject','${a.id}')">Ablehnen</button>`;
+      return `<div class="act ${done ? 'done' : ''}" data-act="${a.id}">
+        <div><div class="t">Marken-Kampagne: „${esc(a.keyword_text)}“ negativ exakt ${stTxt ? `<span class="st ${st}">${stTxt}</span>` : ''}</div>
+        <div class="d">${esc(a.reason)}</div>
+        <div class="meta">${esc(a.campaign_name || '')} · ${fmtInt(s.clicks)} Klicks · ${fmtEur(s.cost)} · ${fmtInt(s.orders)} Bestellungen${l.updated_at ? ' · ' + esc(l.updated_at) + ' · ' + esc(l.message || '') : ''}</div></div>
+        <div class="ctl">${buttons}</div></div>`;
+    }
     if (a.type === 'create_exact') {
       const done = st === 'executed' || st === 'rejected' || st === 'undone';
       const s = a.stats || {}; const v = l.value || a.new_value || {};
