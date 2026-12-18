@@ -164,6 +164,7 @@ const SB_KW_RESP = 'application/vnd.sbkeywordresponse.v3+json';
 function sb_keywords(array $groups): array {
     $out = [];
     foreach ($groups as $g) {
+        if (!is_array($g) || empty($g['campaign_id']) || empty($g['ad_group_id'])) continue;   // falsch eingetragene SB-Gruppe überspringen statt abbrechen
         $r = api('GET', '/sb/keywords?campaignIdFilter=' . $g['campaign_id'] . '&count=1000', null, SB_KW_GET);
         foreach ($r as $k) {
             if ((string)($k['adGroupId'] ?? '') === (string)$g['ad_group_id']) $out[(string)$k['keywordId']] = $k;
