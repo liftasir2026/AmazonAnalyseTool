@@ -13,6 +13,7 @@ PAIRS = [  # (Name, neue Anzeige, alte Anzeige, Kampagne die bei Freigabe einges
     ('Kamin', '304059477293717', '528686456144607', None),
     ('Etikett', '499123029127215', '548415071678449', None),  # 2er-Anzeige am 17.12. direkt pausiert
     ('Imprägnierspray', '451681594785644', '521969338707844', None),  # 1er-Anzeige am 18.12. direkt pausiert
+    ('Grillpflegespray', '326375069210365', '285767544832897', None),  # 1er-Anzeige am 18.12. direkt pausiert
 ]
 M = 'application/vnd.sbadresource.v4+json'
 MC = 'application/vnd.sbcampaignresource.v4+json'
