@@ -261,7 +261,9 @@ def gr4(data, conf, all_camps, all_groups, all_pads, all_targets, file_date):
                 p['actions'].append(dict(base, id=f"{file_date}-{p['key']}-gr4{n}", type='target_state', entity_id=tid,
                                          old_value='paused', new_value='enabled'))
             if gg.get('state') == 'PAUSED':
-                base['reason'] += ' Achtung: auch die Anzeigengruppe ist pausiert – bitte in Amazon einschalten.'
+                n += 1
+                p['actions'].append(dict(base, id=f"{file_date}-{p['key']}-gr4{n}", type='ad_group_state', entity_id=gid,
+                                         old_value='paused', new_value='enabled'))
             print(f"{p['key']} GR-4 {brand}: {de(theirs, 2)} € > {de(ours, 2)} € → {n} Aktion(en) ({cc.get('name')})")
 
 def main():

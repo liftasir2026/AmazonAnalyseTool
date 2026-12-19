@@ -20,7 +20,7 @@ ini_set('serialize_precision', '-1');
 ini_set('display_errors', '0');
 
 const API_BASE = 'https://advertising-api-eu.amazon.com';
-const ALLOWED_TYPES = ['sb_keyword_bid', 'keyword_bid', 'target_bid', 'keyword_state', 'target_state', 'campaign_state', 'nightrule_group', 'placement_tos', 'create_exact', 'campaign_name'];
+const ALLOWED_TYPES = ['sb_keyword_bid', 'keyword_bid', 'target_bid', 'keyword_state', 'target_state', 'campaign_state', 'ad_group_state', 'nightrule_group', 'placement_tos', 'create_exact', 'campaign_name'];
 const BID_MIN = 0.10;
 const BID_MAX = 3.00;
 const MAX_BID_CHANGE = 0.30;   // ±30 % pro Aktion
@@ -78,6 +78,7 @@ function source_of(array $a): string {
     if (str_contains($r, 'Keywords & Targets')) return 'Keywords & Targets';
     if (str_contains($r, 'Produkt-Target')) return 'Produkt-Targets';
     if (($a['type'] ?? '') === 'campaign_state') return 'Kampagne an/aus';
+    if (($a['type'] ?? '') === 'ad_group_state') return 'Anzeigengruppe an/aus';
     if (($a['type'] ?? '') === 'campaign_name') return 'Kampagnenname';
     if (($a['type'] ?? '') === 'nightrule_group') return 'Nachtregel';
     return 'Aktionen zum Bestätigen';
@@ -134,7 +135,7 @@ function ads(string $method, string $path, string $media, array $body): array {
     return is_array($d) ? $d : [];
 }
 
-const MEDIA = ['keyword' => 'application/vnd.spKeyword.v3+json', 'target' => 'application/vnd.spTargetingClause.v3+json', 'campaign' => 'application/vnd.spCampaign.v3+json'];
+const MEDIA = ['ad_group' => 'application/vnd.spAdGroup.v3+json', 'keyword' => 'application/vnd.spKeyword.v3+json', 'target' => 'application/vnd.spTargetingClause.v3+json', 'campaign' => 'application/vnd.spCampaign.v3+json'];
 
 /** Sponsored Brands: Keywords laufen über die ältere v3-Schnittstelle (GET/PUT /sb/keywords). */
 function sb_kw_call(string $method, string $path, ?array $body, string $accept): array {
@@ -174,6 +175,9 @@ function ads_current(array $a): array {
     } elseif (str_starts_with($t, 'target')) {
         $r = ads('POST', '/sp/targets/list', MEDIA['target'], ['targetIdFilter' => ['include' => [$id]]]);
         $o = $r['targetingClauses'][0] ?? null;
+    } elseif ($t === 'ad_group_state') {
+        $r = ads('POST', '/sp/adGroups/list', MEDIA['ad_group'], ['adGroupIdFilter' => ['include' => [$id]]]);
+        $o = $r['adGroups'][0] ?? null;
     } else {
         $r = ads('POST', '/sp/campaigns/list', MEDIA['campaign'], ['campaignIdFilter' => ['include' => [$id]]]);
         $o = $r['campaigns'][0] ?? null;
@@ -215,6 +219,9 @@ function apply_value(array $a, $value, array $obj): void {
     } elseif ($t === 'campaign_state') {
         $r = ads('PUT', '/sp/campaigns', MEDIA['campaign'], ['campaigns' => [['campaignId' => $id, 'state' => strtoupper((string)$value)]]]);
         if (!empty($r['campaigns']['error'])) fail('Amazon hat abgelehnt: ' . json_encode($r['campaigns']['error'], JSON_UNESCAPED_UNICODE), 502);
+    } elseif ($t === 'ad_group_state') {
+        $r = ads('PUT', '/sp/adGroups', MEDIA['ad_group'], ['adGroups' => [['adGroupId' => $id, 'state' => strtoupper((string)$value)]]]);
+        if (!empty($r['adGroups']['error'])) fail('Amazon hat abgelehnt: ' . json_encode($r['adGroups']['error'], JSON_UNESCAPED_UNICODE), 502);
     } elseif ($t === 'campaign_name') {
         $r = ads('PUT', '/sp/campaigns', MEDIA['campaign'], ['campaigns' => [['campaignId' => $id, 'name' => (string)$value]]]);
         if (!empty($r['campaigns']['error'])) fail('Amazon hat abgelehnt: ' . json_encode($r['campaigns']['error'], JSON_UNESCAPED_UNICODE), 502);
