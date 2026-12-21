@@ -121,7 +121,6 @@
   {"key": "impraeg", "name": "Imprägnierspray", "asin": "B0D6Z2868H", "parent_asin": "B0D6Z2KWXQ", "sku": "402875", "keywords": ["imprägnierspray", "imprägnierspray schuhe", "schuh imprägnierspray", "impregnierungsspray schuhe universal", "schuhimpregnierspray", "schuh imprägnierung", "schuhe imprägnierspray wasserdicht", "imprägnierspray schuhe wildleder", "impragnierung schuh", "imprägnierspray wildleder"], "break_even_acos": null, "variant_asins": ["B0DW8DGZKD", "B0D6Z3GKTX"], "variant_labels": ["2er", "3er"], "portfolio_id": "113436486757453"},
   {
    "key": "etikett",
-   "price_watch": [{"asin": "B0026OR4U2", "brand": "tesa"}],
    "name": "Etikettenlöser",
    "asin": "B0C5JZKTRL",
    "parent_asin": "B0C5JYHRN4",
