@@ -175,6 +175,7 @@ GR3_AD_SHARE = 20.0     # Werbeanteil-Grenze (Lif 16.12.) (TACOS 7 T.): darüber
 GR5_MAX_IMPR = 100      # GR-5: unter 100 Impressionen in 7 T. = wird kaum ausgespielt
 GR5_MAX_CLICKS = 3      # … und weniger als 3 Klicks
 GR5_MIN_LIVE_DAYS = 7   # erst nach 7 Tagen durchgehend aktiv bewerten
+GR5_MIN_LIVE_DAYS_ZERO = 3  # bei 0 Impressionen schon nach 3 Tagen (wird gar nicht ausgespielt)
 BID_MAX_GR5 = 3.00      # absolute Obergrenze wie im Tool
 GR5_STEP = 0.20         # Gebot +20 %
 GR5_MAX = 5             # höchstens 5 Vorschläge je Artikel (3 bei Werbeanteil > 20 %)
@@ -331,6 +332,7 @@ def main():
             live[tid] = (live_old or {}).get(tid) or ('2000-01-01' if live_old is None else file_date)
     json.dump(live, open(LIVE_SINCE, 'w'))
     live_cut = (datetime.date.fromisoformat(file_date) - datetime.timedelta(days=GR5_MIN_LIVE_DAYS)).isoformat()
+    live_cut0 = (datetime.date.fromisoformat(file_date) - datetime.timedelta(days=GR5_MIN_LIVE_DAYS_ZERO)).isoformat()
     for p in data['products']:
         pc = next((x for x in conf['products'] if x['key'] == p['key']), None)
         if not pc:
@@ -528,6 +530,11 @@ def main():
         price = (k_.get('sales_7d') / k_['units_7d']) if k_.get('units_7d') else None
         cvr = (k_.get('cvr_14d') or 30) / 100
         cap5 = round(min(BID_MAX_GR5, price * cvr * be / 100), 2) if price else None
+        # Preis und Gewinnschwelle je beworbener Variante (Sellerboard 14 T.), sonst Durchschnitt aller Varianten
+        vinfo = {}
+        for v_ in ((p.get('profit') or {}).get('14') or {}).get('variants') or []:
+            if v_.get('units'):
+                vinfo[v_.get('asin')] = (v_['sales'] / v_['units'], v_.get('be_acos') or be)
         gr5, at_cap = [], 0
         for tid, (kind, e) in entities.items():
             if e.get('state') != 'ENABLED' or tid in busy or tid in changed or offer:
@@ -544,9 +551,9 @@ def main():
             if kind == 'target' and not any(x.get('type') in ('ASIN_SAME_AS', 'ASIN_EXPANDED_FROM') for x in e.get('expression') or []):
                 continue  # Auto-/Kategorie-Targets nicht
             since_live = live.get(tid)
-            if not since_live or since_live > live_cut:
-                continue
             s7 = summarize(by_tid.get(tid, []), since['7'])
+            if not since_live or since_live > (live_cut0 if s7['impr'] == 0 else live_cut):
+                continue
             if s7['impr'] >= GR5_MAX_IMPR or s7['clicks'] >= GR5_MAX_CLICKS:
                 continue
             kw = (e.get('keywordText') or '').lower()
@@ -556,6 +563,9 @@ def main():
             if not bid:
                 continue
             bid = day_bid.get(tid, float(bid))
+            adv = [vinfo[a] for a in (all_pads.get(str(e['adGroupId']), set()) & set(variants)) if a in vinfo]
+            v_price, v_be = max(adv) if adv else (price, be)
+            cap5 = round(min(BID_MAX_GR5, v_price * cvr * v_be / 100), 2) if v_price else None
             if not cap5 or bid >= cap5 - 0.005:
                 at_cap += 1
                 continue
@@ -575,9 +585,9 @@ def main():
             gr5.append(((0 if in_top10 else 1), s7['impr'], {'type': f"{kind}_bid", 'entity_id': tid, 'campaign_id': str(e['campaignId']), 'label': label,
                         'campaign_name': cmp_['name'], 'old_value': round(bid, 2), 'new_value': new, 'rule': 'GR-5',
                         'priority': 'mittel' if in_top10 else 'niedrig',
-                        'reason': (f"GR-5: läuft seit mind. {GR5_MIN_LIVE_DAYS} Tagen, aber kaum ausgespielt – 7 T. {s7['impr']} Impressionen, "
+                        'reason': (f"GR-5: läuft seit {since_live[8:10]}.{since_live[5:7]}., aber kaum ausgespielt – 7 T. {s7['impr']} Impressionen, "
                                    f"{s7['clicks']} Klicks → zu wenig Daten; Gebot +{round((new / bid - 1) * 100)} % "
-                                   f"(Obergrenze {de(cap5, 2)} € = Ø Preis {de(price, 2)} € × Conversion {de(cvr * 100)} % × Gewinnschwelle {be:.0f} %)")}))
+                                   f"(Obergrenze {de(cap5, 2)} € = Ø Preis {de(v_price, 2)} € × Conversion {de(cvr * 100)} % × Gewinnschwelle {v_be:.0f} %)")}))
         gr5.sort(key=lambda x: (x[0], x[1]))
         lim = 3 if (tacos is not None and tacos > GR3_AD_SHARE) else GR5_MAX
         for i, (_, _, a) in enumerate(gr5[:lim], 1):
