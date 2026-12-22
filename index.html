@@ -292,10 +292,15 @@ function isOff(p, c) {
 }
 const offCount = (p, rows) => rows.filter(c => isOff(p, c)).length;
 const offSort = (p, rows) => rows.slice().sort((a, b) => isOff(p, a) - isOff(p, b));
-function offToggle(k, n, cols) {
+/* SB/SBV, die nur pausiert vorhanden sind, neben dem Aufklapp-Knopf nennen */
+function offAds(p, cs) {
+  const t = ['SB', 'SBV'].filter(a => cs.some(c => c.ad_type === a && isOff(p, c)) && !cs.some(c => c.ad_type === a && !isOff(p, c)));
+  return t.length ? ` <span class="muted" style="font-size:11px">${t.map(a => a === 'SB' ? 'SB' : 'SB-Video').join(' und ')} vorhanden, aber pausiert</span>` : '';
+}
+function offToggle(k, n, cols, note) {
   if (!n) return '';
   const open = OFF_OPEN.has(k);
-  return `<tr class="offtgl"><td colspan="${cols}"><button class="ren" onclick="toggleOff(${esc(JSON.stringify(k))}, this)">${open ? '▾ ' + n + ' pausierte ausblenden' : '▸ ' + n + ' pausierte anzeigen'}</button></td></tr>`;
+  return `<tr class="offtgl"><td colspan="${cols}"><button class="ren" onclick="toggleOff(${esc(JSON.stringify(k))}, this)">${open ? '▾ ' + n + ' pausierte ausblenden' : '▸ ' + n + ' pausierte anzeigen'}</button>${note || ''}</td></tr>`;
 }
 function toggleOff(k, btn) {
   const t = btn.closest('table'); const open = t.classList.toggle('showoff');
@@ -1277,6 +1282,8 @@ function render(p) {
     ? `<div class="tw"><table><tr><th>Wann</th><th>Wo geändert</th><th>Keyword / Target</th><th>Kampagne</th><th class="num">Vorher</th><th class="num">Nachher</th><th>Status</th></tr>${pch.slice(0, 15).map(c => `<tr class="${c.status === 'executed' && isRecent(c) ? 'waschg' : ''}"><td style="white-space:nowrap">${esc(c.at)}</td><td>${esc(c.source)}</td><td>${esc(c.label)}</td><td>${esc(c.campaign)}</td><td class="num">${c.status === 'drift' ? '–' : chVal(c, c.previous)}</td><td class="num">${c.status === 'drift' ? '–' : chVal(c, c.value)}</td><td>${chStatus(c)}</td></tr>`).join('')}</table></div>${pch.length > 15 ? `<div style="margin-top:4px">${logBtn('alle Änderungen ' + p.name, pch)}</div>` : ''}`
     : '<div class="muted">Noch keine Änderungen über das Tool.</div>') + '</div></details>';
 
+  const autoPos = h.length;   // Auto-Kampagnen stehen direkt unter dem Änderungsprotokoll (Tabelle wird unten gebaut)
+
   // Ranking
   const r = p.ranks || { dates: [], rows: [] };
   const mk = r.rows.find(x => x.market)?.market;
@@ -1315,7 +1322,7 @@ function render(p) {
         return `<tr class="${con === false ? 'isoff' : ''}" data-act="${c.action_id}"><td>${esc(c.variant)}</td><td>${pill}${cn}${con === false ? reasonTag(p, c.campaign_id, c.keyword_id, '') : ''}${con === false && cwhy ? `<div class="muted" style="font-size:11px">${esc(cwhy)}</div>` : ''}</td><td>${c.ad_type ? `<span class="pill" style="background:#ede7f6;color:#4527a0;font-size:10px;padding:1px 5px;border-radius:8px;margin-right:4px" title="Sponsored Brands${c.ad_type === 'SBV' ? ' Video' : ''} · nur Anzeige, Gebot hier nicht änderbar">${c.ad_type === 'SBV' ? 'SB-Video' : 'SB'}</span>` : ''}${esc(c.match)}${c.similar ? `<div class="muted" style="font-size:11px">als „${esc(c.keyword_text)}“</div>` : ''}</td>
           <td class="num">${fmtInt(c.impr_7d)}</td><td class="num">${fmtInt(c.clicks_7d)}</td><td class="num">${fmtPct(c.ctr_7d)}</td><td class="num">${fmtEur(c.cpc_7d)}</td><td class="num">${fmtInt(c.orders_7d)}</td><td class="num">${fmtPct(cvrOf(c.orders_7d, c.clicks_7d))}</td><td class="num ${acosClass(c.acos_7d, be)}">${fmtPct(c.acos_7d)}</td>${tosCell(c)}
           ${bidCell(c.action_id, c.bid)}</tr>`;
-      }).join('') + offToggle('kw:' + row.keyword, offCount(p, cs), 13) + '</table>' : '<span class="muted">Kein Keyword mit diesem Text (auch nicht in anderer Schreibweise) in einer Anzeigengruppe dieses Artikels.</span>'}</td></tr>`;
+      }).join('') + offToggle('kw:' + row.keyword, offCount(p, cs), 13, offAds(p, cs)) + '</table>' : '<span class="muted">Kein Keyword mit diesem Text (auch nicht in anderer Schreibweise) in einer Anzeigengruppe dieses Artikels.</span>'}</td></tr>`;
     }
   });
   h += `</table></div><div class="muted" style="font-size:11px;margin-top:4px">Markt: Amazon Search Query Performance (alle Anbieter, ca. 30 Tage, endet mit der letzten vollständigen Woche). eure Conv. grün = besser als der Markt. Gebot speichern gilt sofort bei Amazon (06–22 Uhr, max. ±30 % pro Schritt, 0,10–3,00 €); die Nachtregel senkt ab 21 Uhr weiter relativ zum gesetzten Gebot.</div>`;
@@ -1357,7 +1364,9 @@ function render(p) {
   h += `</table></div>`;
 
   // Targets
-  const tWhat = t => t.kw_text ? `<span class="muted" style="font-size:11px">Keyword ${esc(t.match || '')}</span> <b>${esc(t.kw_text)}</b>`
+  const AUTO_DE = { QUERY_HIGH_REL_MATCHES: ['Close match', 'Suchbegriffe, die eng zum Artikel passen'], QUERY_BROAD_REL_MATCHES: ['Loose match', 'Suchbegriffe, die nur grob passen – geht in die Breite'], ASIN_SUBSTITUTE_RELATED: ['Substitutes', 'Seiten ähnlicher Konkurrenzprodukte'], ASIN_ACCESSORY_RELATED: ['Complements', 'Seiten ergänzender Produkte'] };
+  const tWhat = t => t.auto_type ? `<span class="muted" style="font-size:11px">Auto</span> <b>${AUTO_DE[t.auto_type][0]}</b> <span class="muted" style="font-size:11px">${AUTO_DE[t.auto_type][1]}</span>`
+    : t.kw_text ? `<span class="muted" style="font-size:11px">Keyword ${esc(t.match || '')}</span> <b>${esc(t.kw_text)}</b>`
     : t.target_asin ? `<span class="muted" style="font-size:11px">Produkt</span> <b>${esc(t.target_title || 'Titel noch nicht geladen')}</b><div class="muted" style="font-size:11px">${t.target_brand ? esc(t.target_brand) + ' · ' : ''}<a href="https://www.amazon.de/dp/${esc(t.target_asin)}" target="_blank" rel="noopener">${esc(t.target_asin)}</a>${/erweitert/.test(t.name) ? ' (erweitert)' : ''}</div>`
     : `<span class="muted" style="font-size:11px">Auto</span> <b>${esc(t.name)}</b>`;
   const tTable = (rows, title, hint) => `<div><h3 style="margin:14px 0 6px">${title} <span class="hint">${hint}</span></h3><div class="tw"><table><tr><th>Keyword / Target</th><th class="num">Impr.</th><th class="num">Klicks</th><th class="num">CTR</th><th class="num">Ø CPC</th><th class="num">Kosten</th><th class="num">Best.</th><th class="num">ACOS</th><th class="num">Conv.</th><th class="num">Gebot</th><th></th></tr>` +
@@ -1370,6 +1379,12 @@ function render(p) {
         ${t.action_id ? bidCell(t.action_id, t.bid) : `<td class="num">${fmtEur(t.bid)}</td><td></td>`}</tr>`;
     }).join('') || '<tr><td colspan="11" class="muted">Keine Einträge.</td></tr>') +
     `</table></div></div>`;
+  if (p.auto_targets) {
+    const ap = p.auto_targets[TPERIOD] ? TPERIOD : '14', al = Object.fromEntries(PERIODS), rows = p.auto_targets[ap] || [];
+    const bud = {}; rows.forEach(t => bud[t.campaign_id] = t.budget); const n = Object.keys(bud).length;
+    const auto = `<h2>Auto-Kampagnen <span class="hint">gehen in die Breite und finden neue Suchbegriffe · ${n} ${n === 1 ? 'Kampagne' : 'Kampagnen'} · Tagesbudget ${fmtEur(Object.values(bud).reduce((a, b) => a + (+b || 0), 0))} · Zeitraum:</span> ${PERIODS.map(([x]) => pBtn(p, x, al[x], x === ap, !p.auto_targets[x])).join(' ')}</h2>${ap === '1' ? YDISC : ''}` + tTable(rows, '', '').replace(/<h3[^>]*>.*?<\/h3>/, '');
+    h = h.slice(0, autoPos) + auto + h.slice(autoPos);
+  }
   const tbp = p.targets_by_period || { '14': { good: p.targets_good, bad: p.targets_bad } };
   const per = tbp[TPERIOD] ? TPERIOD : '14';
   const plab = Object.fromEntries(PERIODS);

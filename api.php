@@ -95,6 +95,7 @@ function source_of(array $a): string {
     $r = $a['reason'] ?? '';
     if (str_contains($r, 'Ranking-Tabelle')) return 'Ranking-Tabelle';
     if (str_contains($r, 'Keywords & Targets')) return 'Keywords & Targets';
+    if (str_contains($r, 'Auto-Kampagnen')) return 'Auto-Kampagnen';
     if (str_contains($r, 'Produkt-Target')) return 'Produkt-Targets';
     if (($a['type'] ?? '') === 'campaign_state') return 'Kampagne an/aus';
     if (($a['type'] ?? '') === 'ad_group_state') return 'Anzeigengruppe an/aus';

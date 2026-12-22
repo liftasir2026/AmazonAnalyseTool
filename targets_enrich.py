@@ -157,6 +157,37 @@ def label_of(ent, r0):
     return r0.get('targeting') or 'unbekannt'
 
 
+AUTO_ORDER = ['QUERY_HIGH_REL_MATCHES', 'QUERY_BROAD_REL_MATCHES', 'ASIN_SUBSTITUTE_RELATED', 'ASIN_ACCESSORY_RELATED']
+
+
+def auto_section(p, variants, all_camps, all_groups, all_pads, all_targets, by_tid, since, file_date):
+    """Auto-Kampagnen des Artikels (laufende Kampagnen, alle 4 Match-Typen auch wenn pausiert) → p['auto_targets'][Zeitraum]."""
+    p['actions'] = [a for a in p.get('actions', []) if not re.search(r'-au\d+$', str(a.get('id', '')))]
+    ent = []
+    for t in all_targets:
+        ty = next((e.get('type') for e in t.get('expression') or [] if e.get('type') in AUTO), None)
+        cc, gg = all_camps.get(str(t['campaignId'])), all_groups.get(str(t['adGroupId']))
+        ours = all_pads.get(str(t['adGroupId']), set()) & set(variants)
+        if ty and cc and gg and ours and cc['state'] == 'ENABLED':
+            ent.append((cc['name'], AUTO_ORDER.index(ty), t, ty, cc, gg, ours))
+    ent.sort(key=lambda x: (x[0], x[1]))
+    out = {k: [] for k in since}
+    for n, (_, _, t, ty, cc, gg, ours) in enumerate(ent, 1):
+        tid = str(t['targetId']); bid = t.get('bid') or gg.get('defaultBid'); aid = f"{file_date}-{p['key']}-au{n}"
+        off = [w for w, st in (('Anzeigengruppe', gg['state']), ('Target', t['state'])) if st != 'ENABLED']
+        base = {'name': AUTO[ty], 'auto_type': ty, 'campaign': cc['name'], 'campaign_id': str(t['campaignId']), 'entity_id': tid, 'kind': 'target',
+                'variant': ', '.join(sorted(variants[a] for a in ours)), 'on': not off, 'off_reason': ', '.join(w + ' pausiert' for w in off),
+                'bid': round(float(bid), 2), 'budget': (cc.get('budget') or {}).get('budget'), 'action_id': aid}
+        for k, d in since.items():
+            z = summarize(by_tid.get(tid, []), d)
+            out[k].append({**base, **{f: z[f] for f in ('impr', 'clicks', 'ctr', 'cpc', 'orders', 'sales', 'acos', 'cvr')}, 'spend': z['cost']})
+        p['actions'].append({'id': aid, 'inline': True, 'type': 'target_bid', 'entity_id': tid, 'campaign_id': str(t['campaignId']), 'label': AUTO[ty],
+                             'campaign_name': cc['name'], 'old_value': base['bid'], 'new_value': base['bid'],
+                             'reason': 'Manuelle Gebotsanpassung aus den Auto-Kampagnen', 'priority': 'niedrig'})
+    p['auto_targets'] = out
+    return {x['campaign_id'] for x in out['14']}
+
+
 def titles_only():
     f = os.path.join(HERE, 'data', 'latest.json'); data = json.load(open(f))
     fill_titles(data)
@@ -620,6 +651,7 @@ def main():
         for per in lists.values():
             for grp in per.values():
                 cids |= {x['campaign_id'] for x in grp if x['campaign_id']}
+        cids |= auto_section(p, variants, all_camps, all_groups, all_pads, all_targets, by_tid, since, file_date)
         cmap = {}
         for cid in sorted(cids):
             cc = all_camps.get(cid)

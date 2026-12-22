@@ -165,11 +165,13 @@ if sqp_per:
 SBC = 'application/vnd.sbcampaignresource.v4+json'; SBA = 'application/vnd.sbadresource.v4+json'
 sb_camps = {str(x['campaignId']): x for x in lst_sb_v4(ads, '/sb/v4/campaigns/list', SBC, 'campaigns')}
 sb_ads = lst_sb_v4(ads, '/sb/v4/ads/list', SBA, 'ads')
-sb_ag = {}  # adGroupId → {'asins', 'video', 'state'}
-for ad in sb_ads:
+sb_ag = {}  # adGroupId → {'asins' (alle Anzeigen, für Werbekäufe), 'live' (nur aktive Anzeigen, für die Größe), 'video', 'on', 'serving'}
+for ad in sorted(sb_ads, key=lambda x: x.get('state') == 'ENABLED'):  # aktive zuletzt → deren Status zählt
     cr = ad.get('creative') or {}
-    g = sb_ag.setdefault(str(ad['adGroupId']), {'asins': set(), 'video': False, 'on': False, 'serving': ''})
+    g = sb_ag.setdefault(str(ad['adGroupId']), {'asins': set(), 'live': set(), 'video': False, 'on': False, 'serving': ''})
     g['asins'] |= set(cr.get('asins') or [])
+    if ad.get('state') == 'ENABLED':
+        g['live'] |= set(cr.get('asins') or [])
     g['video'] = g['video'] or 'VIDEO' in str(cr.get('type', '')).upper()
     g['on'] = g['on'] or ad.get('state') == 'ENABLED'
     g['serving'] = (ad.get('extendedData') or {}).get('servingStatus', '')
@@ -240,7 +242,7 @@ for p in data['products']:
             g = sb_ag.get(str(k['adGroupId']))
             if not g:
                 continue
-            asins = g['asins'] & set(variants)
+            asins = (g['live'] or g['asins']) & set(variants)   # pausierte Anzeigen (z. B. altes 2er-Video) nicht mitzählen
             if not asins:
                 continue
             sim = similar(k['keywordText'], row['keyword'])
