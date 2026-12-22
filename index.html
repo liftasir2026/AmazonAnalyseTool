@@ -349,8 +349,24 @@ function campHtml(p, cid, name, tid) {
   return `${pill} <span>${esc(nm)}</span> <button class="ren" title="Kampagnennamen ändern" onclick="renameCamp('${m.action_id}', this)">✎</button>${plBtn(cid)}${l.status === 'executed' && l.history ? ` <button class="ren" title="Alten Namen wiederherstellen" onclick="undoName('${m.action_id}')">↺</button>` : ''}`;
 }
 /* Kampagne an/aus: Zustand aus der Tagesdatei, überschrieben durch eine Umschaltung im Tool (Protokoll <aid>-st) */
+/* SB/SB-Video: Schalten läuft je Keyword über dessen Gebots-Aktion (kein Kampagnen-Schalter, alle Keywords teilen sich die Kampagne) */
+function sbAid(p, kid) {
+  if (!p._sb) { const m = {}; (p.actions || []).forEach(a => { if (a.type === 'sb_keyword_bid' && (!m[a.entity_id] || a.inline)) m[a.entity_id] = a.id; }); Object.defineProperty(p, '_sb', { value: m }); }
+  return kid ? p._sb[kid] || '' : '';
+}
+function sbState(p, kid, on0, reason0) {
+  const aid = sbAid(p, kid); if (!aid) return null;
+  const iso = s => (s || '').replace(/^(\d\d)\.(\d\d)\.(\d{4}) /, '$3-$2-$1 '), day = aid.slice(0, 10), end = '-st-k' + kid;
+  // gleiches Keyword kann in mehreren Artikeln stehen (eigene Aktionen): jüngster Eintrag dieses Tages gilt
+  const l = Object.keys(LOG).filter(k => k.startsWith(day) && k.endsWith(end) && LOG[k].status === 'executed').map(k => LOG[k]).sort((a, b) => iso(b.updated_at).localeCompare(iso(a.updated_at)))[0];
+  if (!l) return null;
+  const rest = (reason0 || '').split(', ').filter(x => x && !/^Keyword pausiert/.test(x));
+  if (l.value !== 'enabled') return [false, [...rest, 'Keyword pausiert (im Tool, ' + l.updated_at + ')'].join(', ')];
+  return rest.length ? [false, rest.join(', ')] : [true, ''];
+}
 function campState(p, cid, on0, reason0, kid, tid) {
   const m = (p.campaign_meta || {})[cid];
+  if (!m && kid) { const s = sbState(p, kid, on0, reason0); if (s) return s; }
   const lr = m && (kid || tid) && LOG[m.action_id + '-st-' + (kid ? 'k' + kid : 't' + tid)];
   if (lr && lr.status === 'executed') return lr.value === 'enabled' ? [true, ''] : [false, (kid ? 'Keyword' : 'Target') + ' pausiert (im Tool, ' + lr.updated_at + ')'];
   const l = m && LOG[m.action_id + '-st'];
@@ -359,7 +375,7 @@ function campState(p, cid, on0, reason0, kid, tid) {
 }
 function onoffBtn(p, cid, on0, reason0, kid, tid) {
   if (on0 == null) return '';
-  const [on, why] = campState(p, cid, on0, reason0, kid, tid); const m = (p.campaign_meta || {})[cid];
+  const [on, why] = campState(p, cid, on0, reason0, kid, tid); const m = (p.campaign_meta || {})[cid] || (sbAid(p, kid) ? { action_id: sbAid(p, kid) } : null);
   const obj = kid ? 'Keyword' : tid ? 'Target' : 'Kampagne';
   const cls = on ? 'on' : 'off', txt = on ? 'an' : 'aus';
   if (!m || /archiviert/.test(why || '')) return `<span class="onoff ${cls}" title="${esc(why || '')}">${txt}</span> `;
@@ -402,8 +418,8 @@ async function editReason(k) {
 }
 async function toggleCamp(aid, v, kid, tid, btn) {
   const pa = DATA.products.find(x => x.key === current); const ac = (pa.actions || []).find(a => a.id === aid); const nm = ac ? ac.campaign_name : '';
-  const obj = kid ? 'Keyword' : tid ? 'Target' : '';
-  const q = obj ? (v === 'paused' ? `Nur dieses ${obj} in „${nm}“ bei Amazon pausieren?\n(Die Kampagne und ihre anderen Keywords/Targets laufen weiter.)` : `Dieses ${obj} in „${nm}“ bei Amazon einschalten?\n(Ist die Kampagne oder Anzeigengruppe pausiert, wird sie mit eingeschaltet.)`)
+  const obj = kid ? 'Keyword' : tid ? 'Target' : ''; const sb = ac && ac.type === 'sb_keyword_bid';
+  const q = obj ? (v === 'paused' ? `Nur dieses ${obj} in „${nm}“ bei Amazon pausieren?\n(Die Kampagne und ihre anderen Keywords/Targets laufen weiter.)` : `Dieses ${obj} in „${nm}“ bei Amazon einschalten?\n(${sb ? 'Die Kampagne und ihre anderen Keywords bleiben, wie sie sind.' : 'Ist die Kampagne oder Anzeigengruppe pausiert, wird sie mit eingeschaltet.'})`)
     : (v === 'paused' ? `Ganze Kampagne „${nm}“ jetzt bei Amazon pausieren?` : `Kampagne „${nm}“ jetzt bei Amazon einschalten?`);
   let why = {};
   if (v === 'paused') { why = await askReason(obj ? obj + ' pausieren' : 'Kampagne pausieren', q.replace('\n', ' '), null, 'Pausieren'); if (!why) return; }
@@ -411,7 +427,7 @@ async function toggleCamp(aid, v, kid, tid, btn) {
   btn.disabled = true; btn.textContent = '…';
   try {
     const r = await (await fetch('api.php', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'toggle', id: aid, value: v, keyword_id: kid, target_id: tid, ...why }) })).json();
-    if (!r.ok) alert(r.error || 'Fehler');
+    if (!r.ok) alert(r.error || 'Fehler'); else if (r.warn) alert(r.warn);
   } catch (e) { alert('Server nicht erreichbar'); }
   await loadLog(); show(current);
 }
