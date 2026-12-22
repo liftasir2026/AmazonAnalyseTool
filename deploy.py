@@ -11,6 +11,7 @@ sync/index.php mit Header X-Sync-Token = $ANALYSE_SYNC_TOKEN (nur data/*.json).
 """
 import datetime
 import ftplib
+import json
 import os
 import sys
 import urllib.request
@@ -48,6 +49,23 @@ def put(ftp, local, remote):
     print('FTP Upload →', remote)
 
 
+def check_fresh():
+    """Tageslauf-Sperre: Targets und Keywords müssen von heute sein (22.12.2026: frische Werte waren mit denen vom Vortag überschrieben)."""
+    load = lambda f: json.load(open(os.path.join(HERE, 'data', f)))
+    d = load('latest.json'); day = d.get('file_date') or ''; bad = []
+    if day != (load('index.json') or [''])[-1]:
+        bad.append('data/index.json endet nicht mit ' + day)
+    want = (datetime.date.fromisoformat(day) - datetime.timedelta(days=1)).isoformat()
+    for p in d['products']:
+        to = ((p.get('product_targets') or {}).get('period') or {}).get('to')
+        if to != want:
+            bad.append(f"{p['key']}: Produkt-Targets bis {to} statt {want}")
+        old = sum(1 for r in p['ranks']['rows'] for c in r.get('campaigns') or [] if c.get('action_id') and not c['action_id'].startswith(day))
+        if old:
+            bad.append(f"{p['key']}: {old} Kampagnen-Zeilen der Ranking-Tabelle vom Vortag")
+    return bad
+
+
 def data_names(only_data, today):
     data_dir = os.path.join(HERE, 'data')
     for name in sorted(os.listdir(data_dir)):
@@ -79,6 +97,10 @@ def https_put(name):
 def main():
     only_data = '--data' in sys.argv
     today = datetime.date.today().isoformat()
+    if only_data and '--force' not in sys.argv:
+        bad = check_fresh()
+        if bad:
+            sys.exit('NICHT HOCHGELADEN – Daten vom Vortag in latest.json (siehe CLOUD_RUN.md, „ALLE DREI, BEVOR“):\n  ' + '\n  '.join(bad))
     if not FTP_HOST:
         if not os.getenv('ANALYSE_SYNC_TOKEN'):
             sys.exit('Weder FTP-Zugangsdaten noch ANALYSE_SYNC_TOKEN vorhanden.')
