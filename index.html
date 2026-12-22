@@ -291,7 +291,9 @@ function isOff(p, c) {
   return on0 == null ? false : campState(p, c.campaign_id, on0, c.off_reason, c.keyword_id, c.target_id || '')[0] === false;
 }
 const offCount = (p, rows) => rows.filter(c => isOff(p, c)).length;
-const offSort = (p, rows) => rows.slice().sort((a, b) => isOff(p, a) - isOff(p, b));
+// Reihenfolge: aktive zuerst, darin Exact → Phrase → Broad → SB → SB-Video
+const matchPos = c => c.ad_type === 'SBV' ? 4 : c.ad_type ? 3 : Math.max(0, ['exact', 'phrase', 'broad'].indexOf(String(c.match || '').toLowerCase()));
+const offSort = (p, rows) => rows.slice().sort((a, b) => isOff(p, a) - isOff(p, b) || matchPos(a) - matchPos(b));
 /* SB/SBV, die nur pausiert vorhanden sind, neben dem Aufklapp-Knopf nennen */
 function offAds(p, cs) {
   const t = ['SB', 'SBV'].filter(a => cs.some(c => c.ad_type === a && isOff(p, c)) && !cs.some(c => c.ad_type === a && !isOff(p, c)));
