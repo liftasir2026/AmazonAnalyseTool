@@ -34,7 +34,7 @@ function night_start(): int {
     $h = HOUR_TO;
     foreach (($cfg['rules'] ?? []) as $k => $r) {
         $m = array_merge($r, $set['rules'][$k] ?? []);
-        if (($m['enabled'] ?? true) && isset($m['from_hour']) && (int)$m['from_hour'] >= 12) $h = min($h, (int)$m['from_hour']);
+        if (($m['enabled'] ?? true) && ($m['mode'] ?? '') !== 'grid' && isset($m['from_hour']) && (int)$m['from_hour'] >= 12) $h = min($h, (int)$m['from_hour']);
     }
     return $h;
 }
@@ -181,7 +181,41 @@ function nr_group_rule(string $id): string {
     foreach ($cfg['rules'] ?? [] as $k => $r) if (in_array($id, array_map('strval', $r['sp_ad_groups'] ?? []), true)) return (string)$k;
     return '';
 }
+/** Sperre teilen mit cron/nightrule.php, solange ein Gebot gelesen und geschrieben wird (bis Skriptende). */
+function nr_lock(): void {
+    static $fh = null; if ($fh) return;
+    $fh = fopen(dirname(nr_paths()[2]) . '/nightrule.lock', 'c');
+    for ($i = 0; $fh && $i < 100; $i++) { if (flock($fh, LOCK_EX | LOCK_NB)) return; usleep(200000); }
+    fail('Die Nachtregel stellt gerade Gebote um – bitte in einer Minute noch einmal', 503);
+}
+/** Ist das Gebot gerade von der Nachtregel/dem Raster verändert? → [Regel, Eintrag-Schlüssel, Eintrag, Prozent] */
+function nr_active(array $a, ?float $cur): ?array {
+    $k = ['keyword_bid' => 'kw:', 'target_bid' => 'tg:', 'sb_keyword_bid' => 'sb:'][$a['type'] ?? ''] ?? null; if (!$k || $cur === null) return null;
+    $k .= $a['entity_id'];
+    foreach (nr_read(nr_paths()[2]) as $rule => $st) {
+        $it = $st['items'][$k] ?? null;
+        if (($st['phase'] ?? '') === 'night' && !empty($st['live']) && $it && is_numeric($it['night']) && abs($cur - (float)$it['night']) < 0.005) return [$rule, $k, $it, (float)($st['pct'] ?? 0)];
+    }
+    return null;
+}
+/** Wie ads_current_raw, aber bei Geboten immer das Tagesgebot (auch wenn das Raster gerade senkt). */
 function ads_current(array $a): array {
+    [$v, $o] = ads_current_raw($a);
+    if (str_ends_with($a['type'], '_bid') && ($n = nr_active($a, $v === null ? null : (float)$v))) $v = round((float)$n[2]['day'], 2);
+    return [$v, $o];
+}
+/** Schreibt den neuen Wert; ist das Gebot gerade gesenkt, wird anteilig gesenkt geschrieben und das neue Tagesgebot gemerkt. */
+function apply_value(array $a, $value, array $obj): void {
+    if (!str_ends_with($a['type'], '_bid')) { apply_value_raw($a, $value, $obj); return; }
+    nr_lock();
+    $n = nr_active($a, isset($obj['bid']) ? (float)$obj['bid'] : null);
+    if (!$n) { apply_value_raw($a, $value, $obj); return; }
+    [$rule, $k, , $pct] = $n; $low = max(0.02, round((float)$value * (1 + $pct / 100), 2));
+    apply_value_raw($a, $low, $obj);
+    $p = nr_paths()[2]; $st = nr_read($p); $st[$rule]['items'][$k]['day'] = (float)$value; $st[$rule]['items'][$k]['night'] = $low; unset($st[$rule]['items'][$k]['prev']);
+    file_put_contents($p . '.tmp', json_encode($st, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT)); rename($p . '.tmp', $p);
+}
+function ads_current_raw(array $a): array {
     $t = $a['type']; $id = (string)$a['entity_id'];
     if ($t === 'nightrule_group') return [nr_group_rule($id), []];
     if ($t === 'sb_keyword_bid') {
@@ -217,7 +251,7 @@ function ads_current(array $a): array {
 }
 
 /** Schreibt den neuen Wert zu Amazon. */
-function apply_value(array $a, $value, array $obj): void {
+function apply_value_raw(array $a, $value, array $obj): void {
     $t = $a['type']; $id = (string)$a['entity_id'];
     if ($t === 'sb_keyword_bid') {
         $r = sb_kw_call('PUT', '/sb/keywords', [['keywordId' => (int)$id, 'adGroupId' => (int)($obj['adGroupId'] ?? $a['ad_group_id'] ?? 0),
@@ -369,10 +403,11 @@ function nr_view(): array {
     $rules = [];
     foreach ($cfg['rules'] ?? [] as $k => $r) {
         $m = ['enabled' => true, 'days' => [1, 2, 3, 4, 5, 6, 7]] + $r;
-        foreach (['enabled', 'mode', 'pct', 'from_hour', 'to_hour', 'days'] as $f) if (isset($set['rules'][$k][$f])) $m[$f] = $set['rules'][$k][$f];
+        foreach (['enabled', 'mode', 'pct', 'from_hour', 'to_hour', 'days', 'grid'] as $f) if (isset($set['rules'][$k][$f])) $m[$f] = $set['rules'][$k][$f];
         $rules[$k] = ['name' => $r['name'], 'enabled' => (bool)$m['enabled'], 'mode' => $m['mode'], 'pct' => $m['pct'], 'from_hour' => (int)$m['from_hour'],
             'to_hour' => (int)$m['to_hour'], 'days' => array_values(array_map('intval', $m['days'])),
             'ad_groups' => count($r['sp_ad_groups'] ?? []) + count($r['sb_ad_groups'] ?? []),
+            'grid' => $m['grid'] ?? null, 'now_pct' => ($st[$k]['phase'] ?? 'day') === 'night' ? ($st[$k]['pct'] ?? null) : 0,
             'phase' => $st[$k]['phase'] ?? 'day', 'since' => $st[$k]['since'] ?? null, 'items' => isset($st[$k]['items']) ? count($st[$k]['items']) : null];
     }
     return ['ok' => true, 'live' => (bool)($set['live'] ?? $cfg['live'] ?? false), 'rules' => $rules,
@@ -383,13 +418,22 @@ function nr_save(array $in): void {
     $cfg = nr_read($cfgP); $set = nr_read($setP); $new = ['rules' => []];
     foreach (($in['rules'] ?? []) as $k => $r) {
         if (!isset($cfg['rules'][$k])) fail('Unbekannte Regel ' . $k);
-        $mode = in_array($r['mode'] ?? '', ['bid', 'pause'], true) ? $r['mode'] : fail('Art muss „Gebote senken“ oder „pausieren“ sein');
+        $mode = in_array($r['mode'] ?? '', ['bid', 'pause', 'grid'], true) ? $r['mode'] : fail('Art muss „Gebote senken“, „pausieren“ oder „Raster“ sein');
         $f = (int)($r['from_hour'] ?? -1); $t = (int)($r['to_hour'] ?? -1);
         if ($f < 0 || $f > 23 || $t < 0 || $t > 23 || $f === $t) fail($cfg['rules'][$k]['name'] . ': Uhrzeiten 0–23, Beginn und Ende verschieden');
         $days = array_values(array_unique(array_filter(array_map('intval', (array)($r['days'] ?? [])), fn($d) => $d >= 1 && $d <= 7))); sort($days);
         $pct = null;
         if ($mode === 'bid') { $pct = (int)round((float)($r['pct'] ?? 0)); if ($pct > -5 || $pct < -90) fail($cfg['rules'][$k]['name'] . ': Senkung zwischen 5 und 90 %'); }
-        $new['rules'][$k] = ['enabled' => !empty($r['enabled']), 'mode' => $mode, 'pct' => $pct, 'from_hour' => $f, 'to_hour' => $t, 'days' => $days];
+        $grid = null;
+        if (is_array($r['grid'] ?? null)) {
+            $name = $cfg['rules'][$k]['name']; if (count($r['grid']) !== 7) fail($name . ': Raster braucht 7 Tage');
+            foreach (array_values($r['grid']) as $i => $row) {
+                if (!is_array($row) || count($row) !== 8) fail($name . ': Raster braucht 8 Zeitfenster je Tag');
+                foreach (array_values($row) as $j => $v) { if (!is_numeric($v) || $v < -90 || $v > 30) fail($name . ': Werte im Raster zwischen −90 und +30 %'); $grid[$i][$j] = (int)round((float)$v); }
+            }
+        }
+        if ($mode === 'grid' && !$grid) fail($cfg['rules'][$k]['name'] . ': Raster fehlt');
+        $new['rules'][$k] = ['enabled' => !empty($r['enabled']), 'mode' => $mode, 'pct' => $pct, 'from_hour' => $f, 'to_hour' => $t, 'days' => $days] + ($grid ? ['grid' => $grid] : []);
     }
     $new['live'] = array_key_exists('live', $in) ? (bool)$in['live'] : (bool)($set['live'] ?? false);
     $new['updated'] = date('c');
@@ -729,6 +773,7 @@ if ($op === 'reject') {
 $inline = !empty($a['inline']) && in_array($a['type'] ?? '', ['keyword_bid', 'target_bid', 'sb_keyword_bid', 'campaign_name'], true);
 if ($inline && in_array($log['status'] ?? '', ['executed', 'undone'], true) && isset($log['value'])) $a['old_value'] = $log['value'];
 
+if (in_array($op, ['execute', 'undo'], true) && str_ends_with((string)($a['type'] ?? ''), '_bid')) nr_lock();   // vor dem ersten Lesen, damit das Raster nicht dazwischen umstellt
 if ($op === 'execute') {
     if (!$inline && ($log['status'] ?? '') === 'executed') fail('Bereits ausgeführt');
     // Inline-Gebote: dasselbe Keyword kann in mehreren Zeilen stehen (eigene Aktionen) – Basis ist immer der aktuelle Wert bei Amazon

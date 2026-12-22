@@ -90,7 +90,7 @@ def data_names(only_data, today):
             continue
         if only_data and name not in ('latest.json', 'index.json', 'history.json', 'today.json', 'unit_costs.json', 'business_rules.json', 'keyword_flags.json', f'{today}.json',
                                          # Zwischenspeicher, damit der Cloud-Lauf sie per sync_down.py wiederbekommt
-                                         'sp_sessions_cache.json', 'live_since.json', 'bad_history.json', 'ads_daily.json', 'sb_daily.json', 'brand.json', 'sqp_cache.json', 'ads_month.json', 'asin_titles.json', 'month.json'):
+                                         'sp_sessions_cache.json', 'live_since.json', 'bad_history.json', 'ads_daily.json', 'sb_daily.json', 'brand.json', 'sqp_cache.json', 'ads_month.json', 'asin_titles.json', 'month.json', 'hour_stats.json'):
             continue
         yield name
 
@@ -140,7 +140,7 @@ def main():
             # Nachtregel (Ersatz für Scale-Insights-Dayparting), vom All-Inkl-Cronjob aufgerufen
             ensure_dir(ftp, REMOTE_DIR + '/cron')
             # nightrule_config.json NICHT hochladen: wird auf dem Server im Tool gepflegt (Knopf „Nachtregel“) – sonst überschrieben
-            for name in ('.htaccess', 'nightrule.php'):
+            for name in ('.htaccess', 'nightrule.php', 'hour_snap.php'):
                 put(ftp, os.path.join(HERE, 'cron', name), REMOTE_DIR + '/cron/' + name)
             # HTTPS-Datenabgleich für die Cloud-Analyse
             ensure_dir(ftp, REMOTE_DIR + '/sync')

@@ -10,6 +10,7 @@ Aufruf: python3 targets_enrich.py [tage=14]   |   nur Produktnamen nachtragen: p
 Produktnamen kommen aus data/asin_titles.json ({ASIN: {title, brand}}); fehlende ASINs werden ausgegeben und vom täglichen Lauf im Browser nachgeschlagen.
 """
 import datetime, gzip, html, json, os, re, shutil, sys, time, urllib.error, urllib.request
+import day_bids
 
 from ads_daily import cfg, token, req
 
@@ -77,7 +78,7 @@ def lst(c, tok, path, media, key, body):
                 time.sleep(15 * (attempt + 1))
         out += j.get(key, []); nxt = j.get('nextToken')
         if not nxt:
-            return out
+            return day_bids.fix(out)
 
 
 def report(c, tok, start, end):

@@ -10,6 +10,9 @@
  *                 Anzeigengruppe, + SB-Keywords) um pct % senken und den Tageswert merken.
  *                 Ende der Nacht → Tageswert zurücksetzen, aber nur, wo das Gebot noch genau
  *                 dem Nachtwert entspricht (wer nachts von Hand ändert, wird nicht überschrieben).
+ *   mode "grid":  Raster Wochentag × 3-Stunden-Fenster (grid[0..6][0..7] = Gebotsänderung in %, 0 = Tagesgebot).
+ *                 Gerechnet wird immer vom gemerkten Tagesgebot, nie vom schon gesenkten. Von Hand geänderte Gebote
+ *                 gelten als neues Tagesgebot.
  *   mode "pause": Beginn der Nacht → aktive Anzeigengruppen pausieren, morgens genau diese wieder aktivieren.
  *
  * live=false in der Konfiguration (oder --dry): nur protokollieren, nichts bei Amazon ändern.
@@ -28,7 +31,7 @@ const M_AG = 'application/vnd.spAdGroup.v3+json';
 const MAX_LATE_HOURS = 3;   // Nacht-Absenkung nur in den ersten 3 Stunden des Fensters (kein Nachholen um 4 Uhr)
 
 $CLI = PHP_SAPI === 'cli';
-$OPT = $CLI ? getopt('', ['at:', 'dow:', 'dry', 'status']) : [];
+$OPT = $CLI ? getopt('', ['at:', 'dow:', 'dry', 'status', 'snap']) : [];
 if (!$CLI) header('Content-Type: application/json; charset=utf-8');
 
 function done(array $d, int $code = 200): void {
@@ -61,7 +64,7 @@ if (!is_array($CFG)) done(['ok' => false, 'error' => 'nightrule_config.json unle
 $SET = is_file($STATE_DIR . '/nightrule_settings.json') ? (json_decode((string)file_get_contents($STATE_DIR . '/nightrule_settings.json'), true) ?: []) : [];
 foreach ($CFG['rules'] as $k => &$r) {
     $r += ['enabled' => true, 'days' => [1, 2, 3, 4, 5, 6, 7]];
-    foreach (['enabled', 'mode', 'pct', 'from_hour', 'to_hour', 'days'] as $f) if (isset($SET['rules'][$k][$f])) $r[$f] = $SET['rules'][$k][$f];
+    foreach (['enabled', 'mode', 'pct', 'from_hour', 'to_hour', 'days', 'grid'] as $f) if (isset($SET['rules'][$k][$f])) $r[$f] = $SET['rules'][$k][$f];
 }
 unset($r);
 $LIVE = !empty($SET['live'] ?? $CFG['live']) && !isset($OPT['dry']);
@@ -280,6 +283,61 @@ function day_pause(array $items): array {
     return ['restored' => count($rows), 'skipped_manual' => $changed, 'missing' => $missing, 'errors' => $errors];
 }
 
+// ---------- Raster ----------
+function save_state(): void {
+    global $state, $STATE_FILE;
+    $tmp = $STATE_FILE . '.tmp'; file_put_contents($tmp, json_encode($state, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT)); rename($tmp, $STATE_FILE);
+}
+function grid_pct(array $r, int $dow, int $h): int { return empty($r['enabled']) ? 0 : max(-90, min(30, (int)($r['grid'][$dow - 1][intdiv($h, 3)] ?? 0))); }
+/** Steht das Gebot noch auf dem Wert, den die Regel gesetzt hat (oder kurz davor, falls ein Lauf abgebrochen ist)? */
+function is_ours(?array $it, float $cur): bool { return $it && (same($cur, (float)$it['night']) || (isset($it['prev']) && same($cur, (float)$it['prev']))); }
+
+/**
+ * Setzt alle Gebote der Regel auf Tagesgebot × (1 + $q %). $q = 0: zurück auf das Tagesgebot.
+ * Vor dem Schreiben wird der Plan gespeichert (day, night = neu, prev = alt) – bricht der Lauf ab, kennt der nächste das Tagesgebot trotzdem.
+ * Ergebnis: [verbleibende Einträge, Zahl geänderter Gebote, Fehler]
+ */
+function grid_apply(string $key, array $r, array $items, int $q): array {
+    global $LIVE, $state;
+    [$kw, $tg, $ag] = sp_entities($r['sp_ad_groups']);
+    $cur = [];
+    foreach ($kw as $x) if (isset($x['bid'])) $cur['kw:' . $x['keywordId']] = ['bid' => (float)$x['bid']];
+    foreach ($tg as $x) if (isset($x['bid'])) $cur['tg:' . $x['targetId']] = ['bid' => (float)$x['bid']];
+    foreach ($ag as $x) if (isset($x['defaultBid'])) $cur['ag:' . $x['adGroupId']] = ['bid' => (float)$x['defaultBid']];
+    $sbCur = fn(array $k) => ['bid' => (float)$k['bid'], 'ag' => (string)$k['adGroupId'], 'camp' => (string)$k['campaignId']];
+    foreach (sb_keywords($r['sb_ad_groups'] ?? []) as $id => $k) if (strtolower((string)($k['state'] ?? '')) === 'enabled' && isset($k['bid'])) $cur["sb:$id"] = $sbCur($k);
+    $new = [];
+    $rest = array_diff_key($items, $cur);   // inzwischen pausiert oder aus der Regel genommen
+    if ($q !== 0) $new = $rest;
+    elseif ($rest) {
+        $ids = ['kw' => [], 'tg' => [], 'ag' => []]; $groups = [];
+        foreach ($rest as $k => $v) { [$t, $id] = explode(':', $k, 2); if ($t === 'sb') $groups[$v['camp'] . '|' . $v['ag']] = ['campaign_id' => $v['camp'], 'ad_group_id' => $v['ag']]; else $ids[$t][] = $id; }
+        foreach ($ids as $t => $l) if ($l) foreach (sp_by_ids($t, $l) as $id => $x) if (strtoupper((string)($x['state'] ?? '')) !== 'ARCHIVED' && isset($rest["$t:$id"])) $cur["$t:$id"] = ['bid' => (float)($x['bid'] ?? $x['defaultBid'] ?? 0)];
+        if ($groups) foreach (sb_keywords(array_values($groups)) as $id => $k) if (isset($rest["sb:$id"]) && strtolower((string)($k['state'] ?? '')) !== 'archived') $cur["sb:$id"] = $sbCur($k);
+    }
+    $put = ['kw' => [], 'tg' => [], 'ag' => []]; $sbPut = [];
+    foreach ($cur as $k => $c) {
+        $base = is_ours($items[$k] ?? null, $c['bid']) ? (float)$items[$k]['day'] : $c['bid'];
+        $to = $q === 0 ? $base : lowered($base, $q);
+        $it = ['day' => $base, 'night' => $to] + (isset($c['ag']) ? ['ag' => $c['ag'], 'camp' => $c['camp']] : []);
+        if (same($to, $c['bid'])) { if ($q !== 0) $new[$k] = $it; continue; }
+        $new[$k] = $it + ['prev' => $c['bid']];
+        [$t, $id] = explode(':', $k, 2);
+        if ($t === 'kw') $put['kw'][] = ['keywordId' => $id, 'bid' => $to];
+        elseif ($t === 'tg') $put['tg'][] = ['targetId' => $id, 'bid' => $to];
+        elseif ($t === 'ag') $put['ag'][] = ['adGroupId' => $id, 'defaultBid' => $to];
+        else $sbPut[] = ['keywordId' => (int)$id, 'adGroupId' => (int)$c['ag'], 'campaignId' => (int)$c['camp'], 'bid' => $to];
+    }
+    $n = count($put['kw']) + count($put['tg']) + count($put['ag']) + count($sbPut);
+    if (!$LIVE) return [[], $n, []];
+    $state[$key]['items'] = $new; $state[$key]['phase'] = 'night'; $state[$key]['mode'] = 'grid'; $state[$key]['live'] = true; save_state();
+    $errors = []; $done = [];
+    foreach ($put as $t => $rows) { [$ok, $e] = sp_put($t, $rows); foreach ($ok as $id) $done[] = "$t:$id"; $errors = array_merge($errors, $e); }
+    [$ok, $e] = sb_put($sbPut); foreach ($ok as $id) $done[] = "sb:$id"; $errors = array_merge($errors, $e);
+    foreach ($done as $k) { if ($q === 0) unset($new[$k]); else unset($new[$k]['prev']); }
+    return [$new, count($done), $errors];
+}
+
 // ---------- Ablauf ----------
 $hour = isset($OPT['at']) ? (int)$OPT['at'] : (int)date('G');
 $dow = isset($OPT['dow']) ? (int)$OPT['dow'] : (int)date('N');
@@ -291,6 +349,28 @@ foreach ($CFG['rules'] as $key => $r) {
     $st = $state[$key] ?? ['phase' => 'day'];
     $night = is_night($hour, $dow, $r);
     try {
+        if ($st['phase'] === 'night' && ($st['mode'] ?? '') === 'pause' && $r['mode'] !== 'pause') {   // Art gewechselt: pausierte Gruppen erst wieder einschalten
+            $liveNow = $LIVE; $LIVE = !empty($st['live']) && !isset($OPT['dry']); $res = day_pause($st['items'] ?? []); $LIVE = $liveNow;
+            $logAdd[] = ['ts' => $now, 'rule' => $key, 'action' => 'tag: zurückgesetzt', 'live' => !empty($st['live'])] + $res;
+            $st = $state[$key] = ['phase' => 'day', 'since' => $now];
+        }
+        if ($r['mode'] === 'grid') {
+            $ours = $st['phase'] === 'night' && !empty($st['live']);
+            $old = $st['phase'] === 'night' ? (int)($st['pct'] ?? 0) : 0; $items = $ours ? ($st['items'] ?? []) : [];
+            $q = grid_pct($r, $dow, $hour);
+            if ($ours && !$LIVE) {   // auf Probe gestellt, während gesenkt ist: erst echt zurücksetzen
+                if (isset($OPT['dry'])) { $report['rules'][$key] = "Raster: jetzt $old %, laut Raster $q % (nur Anzeige)"; continue; }
+                $q = 0; $LIVE = true; $back = true;
+            } else $back = false;
+            if ($q === $old && ($q !== 0 || !$items) && (!$ours || ($st['mode'] ?? '') === 'grid') && ($LIVE === !empty($st['live']) || $q === 0)) { $report['rules'][$key] = "Raster $q % (nichts zu tun)"; continue; }
+            try { [$left, $n, $errors] = grid_apply($key, $r, $items, $q); } finally { if ($back) $LIVE = false; }
+            $isLive = $LIVE || $back;
+            $state[$key] = $q !== 0 || $left ? ['phase' => 'night', 'since' => $now, 'live' => $isLive, 'mode' => 'grid', 'pct' => $q, 'items' => $left] : ['phase' => 'day', 'since' => $now, 'live' => $isLive, 'mode' => 'grid'];
+            $entry = ['ts' => $now, 'rule' => $key, 'action' => $q === 0 ? 'Raster: Tagesgebot' : 'Raster: ' . ($q > 0 ? '+' : '−') . abs($q) . ' %', 'live' => $isLive, 'count' => $n, 'errors' => array_slice($errors, 0, 10)];
+            if ($n || $errors || $q !== $old) $logAdd[] = $entry;
+            $report['rules'][$key] = $entry; save_state();
+            continue;
+        }
         if ($night && $st['phase'] !== 'night') {
             if (hours_into_night($hour, $r) >= MAX_LATE_HOURS) { $report['rules'][$key] = 'Nacht verpasst (zu spät), bleibt Tag'; continue; }
             [$items, $errors] = $r['mode'] === 'pause' ? night_pause($r) : night_bid($r);
@@ -344,10 +424,15 @@ if (is_file($PA_FILE) && !isset($OPT['dry'])) {
     }
     file_put_contents($PA_FILE, json_encode($pa, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT));
 }
-file_put_contents($STATE_FILE, json_encode($state, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT));
+save_state();
 if ($logAdd) {
     $log = is_file($LOG_FILE) ? (json_decode((string)file_get_contents($LOG_FILE), true) ?: []) : [];
     $log = array_slice(array_merge($log, $logAdd), -400);
     file_put_contents($LOG_FILE, json_encode($log, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT));
+}
+// Einmal je Stunde Werbekosten je Artikel messen (nur lesen) – nach allem anderen, ein Fehler hier stört die Nachtregel nicht
+if ($CLI ? isset($OPT['snap']) : (int)date('i') >= 45) {
+    try { require_once __DIR__ . '/hour_snap.php'; $report['messung'] = hour_snap(dirname(__DIR__)); }
+    catch (Throwable $e) { $report['messung'] = ['error' => $e->getMessage()]; }
 }
 done($report);

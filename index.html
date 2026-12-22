@@ -791,15 +791,15 @@ async function renderNR(msg) {
   if (!NR || msg) { try { NR = await (await fetch('api.php?action=nightrule&ts=' + Date.now())).json(); } catch (e) { NR = { ok: false, error: 'nicht erreichbar' }; } }
   if (!NR.ok) { panel.innerHTML = `<div class="empty">Nachtregel: ${esc(NR.error || 'Fehler')}</div>`; return; }
   const hOpts = sel => Array.from({ length: 24 }, (_, i) => `<option value="${i}" ${i === sel ? 'selected' : ''}>${hh(i)}</option>`).join('');
-  let h = `<h2>Nachtregel <span class="hint">senkt abends die Gebote bzw. pausiert Anzeigengruppen und setzt morgens zurück · läuft alle 15 Min auf dem Server · eine Nacht zählt zum Wochentag, an dem sie beginnt · nachts von Hand geänderte Gebote werden morgens nicht überschrieben</span></h2>`;
+  let h = `<div id="hs_box"></div><h2>Regeln im Überblick <span class="hint">senkt abends die Gebote bzw. pausiert Anzeigengruppen und setzt morgens zurück · läuft alle 15 Min auf dem Server · eine Nacht zählt zum Wochentag, an dem sie beginnt · nachts von Hand geänderte Gebote werden morgens nicht überschrieben</span></h2>`;
   h += `<div class="reco" style="border-left-color:${NR.live ? '#2a9d55' : '#f90'}"><label style="display:flex;gap:10px;align-items:center;cursor:pointer"><input type="checkbox" id="nr_live" ${NR.live ? 'checked' : ''}> <b>${NR.live ? 'Scharf: ändert Gebote bei Amazon' : 'Probemodus: protokolliert nur, ändert nichts'}</b></label>
     <div class="muted" style="margin-top:6px;font-size:12px">Erst scharf schalten, wenn die Nachtregeln in Scale Insights entfernt sind – sonst werden die Gebote doppelt gesenkt. Am besten tagsüber umstellen.</div></div>`;
   h += `<div class="tw"><table><tr><th>Regel</th><th>Aktiv</th><th>Art</th><th class="num">Senkung</th><th>von</th><th>bis</th><th>Wochentage (Beginn der Nacht)</th><th>Status</th></tr>`;
   for (const [k, r] of Object.entries(NR.rules)) {
-    const st = r.phase === 'night' ? `🌙 Nacht seit ${esc((r.since || '').slice(11, 16))}${r.items != null ? ' · ' + r.items + (r.mode === 'pause' ? ' Gruppen' : ' Gebote') : ''}` : '☀️ Tag';
+    const st = r.mode === 'grid' ? (r.now_pct ? `gerade ${gPct(r.now_pct)}` : '☀️ Tagesgebot') : r.phase === 'night' ? `🌙 Nacht seit ${esc((r.since || '').slice(11, 16))}${r.items != null ? ' · ' + r.items + (r.mode === 'pause' ? ' Gruppen' : ' Gebote') : ''}` : '☀️ Tag';
     h += `<tr data-k="${k}"><td><b>${esc(r.name)}</b><div class="muted" style="font-size:11px">${r.ad_groups} Anzeigengruppen</div></td>
       <td><input type="checkbox" class="nr_en" ${r.enabled ? 'checked' : ''}></td>
-      <td><select class="nr_mode" onchange="this.closest('tr').querySelector('.nr_pct').disabled = this.value !== 'bid'"><option value="bid" ${r.mode === 'bid' ? 'selected' : ''}>Gebote senken</option><option value="pause" ${r.mode === 'pause' ? 'selected' : ''}>Anzeigengruppen pausieren</option></select></td>
+      <td><select class="nr_mode" onchange="nrMode(this)"><option value="grid" ${r.mode === 'grid' ? 'selected' : ''} ${r.grid ? '' : 'disabled'}>Raster je Tag und Uhrzeit</option><option value="bid" ${r.mode === 'bid' ? 'selected' : ''}>Gebote senken</option><option value="pause" ${r.mode === 'pause' ? 'selected' : ''}>Anzeigengruppen pausieren</option></select></td>
       <td class="num"><input class="nr_pct" type="number" min="5" max="90" step="5" style="width:60px" value="${r.pct != null ? Math.abs(r.pct) : 30}" ${r.mode !== 'bid' ? 'disabled' : ''}> %</td>
       <td><select class="nr_from">${hOpts(r.from_hour)}</select></td><td><select class="nr_to">${hOpts(r.to_hour)}</select></td>
       <td style="white-space:nowrap">${NR_DAYS.map((d, i) => `<label style="margin-right:6px;cursor:pointer"><input type="checkbox" class="nr_d" value="${i + 1}" ${r.days.includes(i + 1) ? 'checked' : ''}>${d}</label>`).join('')}</td>
@@ -813,12 +813,82 @@ async function renderNR(msg) {
     <td class="num">${e.count ?? e.restored ?? ''}</td><td style="white-space:normal">${esc(e.error || [e.skipped_manual ? e.skipped_manual + ' von Hand geändert/übersprungen' : '', e.missing ? e.missing + ' nicht mehr vorhanden' : '', (e.errors || []).length ? (e.errors || []).length + ' Fehler: ' + e.errors[0] : ''].filter(Boolean).join(' · '))}</td></tr>`).join('')
     : `<tr><td colspan="6" class="muted">Noch keine Einträge – der erste erscheint, wenn eine Nacht beginnt oder endet.</td></tr>`;
   panel.innerHTML = h + `</table></div>`;
+  document.querySelectorAll('#panel .nr_mode').forEach(nrMode); renderHS();
+}
+function nrMode(sel) { const tr = sel.closest('tr'), g = sel.value === 'grid'; tr.querySelector('.nr_pct').disabled = sel.value !== 'bid'; tr.querySelectorAll('.nr_from,.nr_to,.nr_d').forEach(x => x.disabled = g); }
+const gPct = v => !v ? '0 %' : (v > 0 ? '+' : '−') + Math.abs(v) + ' %';
+/* Raster Wochentag × 3 Stunden: Zahlen aus data/hour_stats.json (hour_stats.py), Senkung je Feld aus der Nachtregel */
+let HS = null, HS_KEY = null, HS_MODE = 'orders', HG = null;   // HG = noch nicht gespeicherte Eingaben {rule, grid}
+const HS_BL = ['0–3', '3–6', '6–9', '9–12', '12–15', '15–18', '18–21', '21–24'];
+const hsRule = k => NR && NR.rules && (NR.rules[k] ? k : k === 'kamin2er' ? 'kamin' : null);
+/* Bisherige Nachtregel ins Raster übersetzt: Fenster zählt als Nacht, wenn mindestens 2 der 3 Stunden darin liegen */
+function gridFromRule(r) {
+  const night = (d, h) => { const f = r.from_hour, t = r.to_hour; let s; if (f > t) { if (h >= f) s = d; else if (h < t) s = (d + 6) % 7; else return false; } else { if (h < f || h >= t) return false; s = d; } return r.days.includes(s + 1); };
+  const p = r.enabled ? (r.mode === 'pause' ? -90 : r.pct || 0) : 0;
+  return NR_DAYS.map((_, d) => HS_BL.map((_, b) => [0, 1, 2].filter(i => night(d, b * 3 + i)).length >= 2 ? p : 0));
+}
+function hsPick(key) {
+  if (HG && HG.dirty && !confirm('Deine Eingaben sind noch nicht gespeichert. Trotzdem wechseln?')) return;
+  HG = null; renderHS(key);
+}
+function gSet(d, b, v) {
+  v = Math.max(-90, Math.min(30, Math.round(+v || 0)));
+  NR_DAYS.forEach((_, i) => HS_BL.forEach((_, j) => { if ((d == null || d === i) && (b == null || b === j)) HG.grid[i][j] = v; }));
+  HG.dirty = true; gPaint();
+}
+function gLoad(kind) { HG.grid = kind === 'zero' ? NR_DAYS.map(() => HS_BL.map(() => 0)) : gridFromRule(NR.rules[HG.rule]); HG.dirty = true; gPaint(); }
+function gPaint() {
+  document.querySelectorAll('#hs_box input.gi').forEach(i => { const v = HG.grid[+i.dataset.d][+i.dataset.b]; i.value = v; i.style.fontWeight = v ? 700 : 400; i.style.color = v < 0 ? 'var(--p-hoch)' : v > 0 ? 'var(--p-niedrig)' : ''; });
+  document.querySelectorAll('#hs_box input.ga').forEach(i => i.value = '');
+  const m = document.getElementById('g_msg'); if (m && HG.dirty) m.textContent = 'noch nicht gespeichert';
+}
+async function gSave() {
+  const r0 = NR.rules[HG.rule], b = document.getElementById('g_save'), m = document.getElementById('g_msg');
+  if (!confirm(`Raster für „${r0.name}“ speichern?\n\nEs ersetzt die bisherige Nachtregel dieses Artikels. ${NR.live ? 'Der Server stellt die Gebote innerhalb von 15 Minuten um.' : 'Die Regeln stehen auf Probe, es ändert sich also noch nichts bei Amazon.'}`)) return;
+  const rules = {}; for (const [k, r] of Object.entries(NR.rules)) rules[k] = { enabled: r.enabled, mode: r.mode, pct: r.pct == null ? -30 : r.pct, from_hour: r.from_hour, to_hour: r.to_hour, days: r.days, grid: r.grid || null };
+  Object.assign(rules[HG.rule], { enabled: true, mode: 'grid', grid: HG.grid });
+  b.disabled = true; m.textContent = 'speichert …';
+  try {
+    const r = await (await fetch('api.php', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'nightrule_save', live: NR.live, rules }) })).json();
+    if (!r.ok) { m.textContent = '⚠️ ' + (r.error || 'Fehler'); b.disabled = false; return; }
+    HG = null; NR = r; await renderNR(); await renderHS(); const n = document.getElementById('g_msg'); if (n) n.textContent = '✓ gespeichert' + (NR.live ? ', gilt in höchstens 15 Minuten' : '');
+  } catch (e) { m.textContent = '⚠️ nicht gespeichert'; b.disabled = false; }
+}
+async function renderHS(key, mode) {
+  if (!HS) { try { HS = await (await fetch('data/hour_stats.json?ts=' + Date.now())).json(); } catch (e) { HS = {}; } }
+  const box = document.getElementById('hs_box');
+  if (current !== 'nightrule' || !box || !HS.products) return;
+  if (mode) HS_MODE = mode;
+  const ps = DATA.products.filter(p => HS.products[p.key]); HS_KEY = key || HS_KEY || (ps[0] || {}).key; const v = HS.products[HS_KEY], rk = hsRule(HS_KEY); if (!v || !rk) return;
+  const rule = NR.rules[rk], isGrid = rule.mode === 'grid' && rule.grid;
+  if (!HG || HG.rule !== rk) HG = { rule: rk, grid: (isGrid ? rule.grid : gridFromRule(rule)).map(r => [...r]), dirty: false };
+  const n1 = x => x.toLocaleString('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 1 }), pc = x => x == null ? '–' : n1(x) + ' %';
+  const ready = !!v.per10, m10 = HS_MODE === 'per10' && ready, cvOk = v.cvr != null;
+  const val = (w, b) => m10 ? v.per10[w][b] : v.blocks[w][b] / HS.days_per_wd[w];
+  const max = Math.max(...NR_DAYS.flatMap((_, w) => HS_BL.map((_, b) => val(w, b) || 0)), .01);
+  const now = new Date(), nd = (now.getDay() + 6) % 7, nb = Math.floor(now.getHours() / 3);
+  const inp = (cls, attr, ph, title) => `<input class="${cls}" type="number" min="-90" max="30" step="5" ${attr} placeholder="${ph}" title="${title}" style="width:58px;text-align:right">`;
+  const recs = v.wd.map((r, i) => r.rec ? `<b>${NR_DAYS[i]} ${gPct(r.rec)}</b> (${pc(r.cvr)})` : '').filter(Boolean);
+  let h = `<h2>Gebote nach Tag und Uhrzeit <span class="hint">Zahlen ${fmtD(HS.from)}–${fmtD(HS.to)}, ohne Black-Friday-Woche · Stand ${esc(HS.generated)}</span></h2>
+    <div class="pbtn">${ps.map(p => `<button class="btn ${p.key === HS_KEY ? 'ok' : ''}" onclick="hsPick('${p.key}')">${esc(p.name)}</button>`).join('')}</div>
+    <div class="reco"><b>${isGrid ? 'Raster aktiv' : 'Noch läuft die alte Nachtregel'}</b>${isGrid ? (rule.enabled ? ` · gerade ${gPct(rule.now_pct)}` : ' · ausgeschaltet') : ` (${rule.enabled ? `${rule.mode === 'pause' ? 'pausiert' : gPct(rule.pct)}, ${rule.from_hour}–${rule.to_hour} Uhr` : 'aus'}). Unten steht sie ins Raster übersetzt, es gilt aber erst nach „Speichern“.`}
+      <div style="margin-top:6px;font-size:13px;line-height:1.5">Oben im Feld stehen die Ø ${m10 ? 'Bestellungen je 10 € Werbung' : 'Bestellungen'}, darunter trägst du die Änderung des Gebots ein: <b>−30</b> heißt 30 % weniger, 0 = normales Gebot, höchstens +30. Gerechnet wird immer vom normalen Gebot.
+      <br>${!cvOk ? 'Die Conversion je Wochentag kommt, sobald Amazon die Werbeberichte geliefert hat.' : recs.length ? `Empfehlung nach Conversion: ${recs.join(' · ')}, übrige Tage normal (Ø ${pc(v.cvr)}).` : `Kein Wochentag weicht bei der Conversion klar vom Durchschnitt (${pc(v.cvr)}) ab.`}
+      ${ready ? '' : `<br>Conversion je 3-Stunden-Fenster: Amazon gibt Klicks rückwirkend nur je Tag heraus. Seit 22.12.2026 misst der Server die Werbekosten jede Stunde, bisher ${HS.measured_days} von ${HS.measured_need} Tagen.`}</div></div>
+    <div class="pbtn" style="margin-top:12px"><button class="btn ${m10 ? '' : 'ok'}" onclick="renderHS(null,'orders')">Ø Bestellungen</button><button class="btn ${m10 ? 'ok' : ''}" ${ready ? '' : 'disabled style="opacity:.5;cursor:not-allowed"'} onclick="renderHS(null,'per10')">Bestellungen je 10 € Werbung</button></div>
+    <div class="tw"><table class="hs"><tr><th>Tag</th><th class="num">Conversion</th>${HS_BL.map(b => `<th class="num">${b} Uhr</th>`).join('')}<th class="num">ganzer Tag</th></tr>`;
+  NR_DAYS.forEach((d, w) => { const r = v.wd[w]; h += `<tr><td><b>${d}</b></td><td class="num" title="${r.orders} Bestellungen aus ${r.clicks} Klicks · ACOS ${pc(r.acos)}">${pc(r.cvr)}${r.rec ? `<div style="font-size:11px" class="${r.rec > 0 ? 'good' : 'bad'}">${gPct(r.rec)}</div>` : ''}</td>${HS_BL.map((_, b) => { const x = val(w, b); return `<td class="num" title="${v.blocks[w][b]} Bestellungen an ${HS.days_per_wd[w]} Tagen" style="background:rgba(46,158,71,${x == null ? 0 : (.5 * x / max).toFixed(2)});${w === nd && b === nb ? 'outline:2px solid #f90;outline-offset:-2px' : ''}"><div style="margin-bottom:3px">${x == null ? '–' : n1(x)}</div>${inp('gi', `data-d="${w}" data-b="${b}" onchange="gSet(${w},${b},this.value)"`, '', `${d} ${HS_BL[b]} Uhr: Gebot in %`)}</td>`; }).join('')}<td class="num"><div style="margin-bottom:3px"><b>${n1(v.blocks[w].reduce((a, b) => a + b, 0) / HS.days_per_wd[w])}</b></div>${inp('ga', `onchange="gSet(${w},null,this.value)"`, 'alle', `${d}: ganzen Tag setzen`)}</td></tr>`; });
+  h += `<tr><td colspan="2" class="muted">alle Tage</td>${HS_BL.map((_, b) => `<td class="num">${inp('ga', `onchange="gSet(null,${b},this.value)"`, 'alle', `${HS_BL[b]} Uhr an allen Tagen setzen`)}</td>`).join('')}<td></td></tr></table></div>
+    <div style="margin:12px 0;display:flex;gap:10px;align-items:center;flex-wrap:wrap"><button class="btn ok" id="g_save" onclick="gSave()">Für ${esc(rule.name)} speichern</button><button class="btn" onclick="gLoad('zero')">Alles auf 0</button><button class="btn" onclick="gLoad('rule')">Alte Nachtregel (${rule.from_hour}–${rule.to_hour} Uhr) eintragen</button><span class="muted" id="g_msg"></span></div>
+    ${HS_KEY !== rk ? `<div class="disc">Dieser Artikel hat keine eigene Regel. Das Raster gilt auch für ${esc(rule.name)}.</div>` : ''}
+    <div class="muted" style="font-size:12px;margin-bottom:18px">${v.orders < 500 ? `Nur ${v.orders} Bestellungen im Zeitraum: Einzelne Felder sind hier noch Zufall. ` : ''}Bestellungen = organisch und Werbung zusammen. Viele Bestellungen heißen nicht automatisch hohe Conversion, zu diesen Zeiten suchen auch mehr Leute. Conversion = Bestellungen aus Werbung ÷ Klicks, nur Sponsored Products, alle Größen. Das orange Feld ist jetzt.</div>`;
+  box.innerHTML = h; gPaint();
 }
 async function saveNR() {
   const rules = {};
   document.querySelectorAll('#panel tr[data-k]').forEach(tr => {
     rules[tr.dataset.k] = { enabled: tr.querySelector('.nr_en').checked, mode: tr.querySelector('.nr_mode').value, pct: -Math.abs(+tr.querySelector('.nr_pct').value || 0),
-      from_hour: +tr.querySelector('.nr_from').value, to_hour: +tr.querySelector('.nr_to').value, days: [...tr.querySelectorAll('.nr_d:checked')].map(x => +x.value) };
+      from_hour: +tr.querySelector('.nr_from').value, to_hour: +tr.querySelector('.nr_to').value, days: [...tr.querySelectorAll('.nr_d:checked')].map(x => +x.value), grid: NR.rules[tr.dataset.k].grid || null };
   });
   const live = document.getElementById('nr_live').checked;
   if (live && !NR.live && !confirm('Nachtregel scharf schalten? Sie ändert dann nachts Gebote bei Amazon.\n\nBitte vorher die Nachtregeln in Scale Insights entfernen, sonst wird doppelt gesenkt.')) return;

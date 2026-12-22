@@ -18,6 +18,7 @@ Aufruf (nach enrich_keywords.py und targets_enrich.py, vor var_ranks_merge.py):
 Dauert 5–20 Minuten (vier Amazon-Berichte). Im Vordergrund ausführen.
 """
 import argparse, datetime, gzip, json, os, re, shutil, sys, time, urllib.error, urllib.request
+import day_bids
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -81,7 +82,7 @@ def lst_sp(ads, path, media, key, body=None):
         j = ads.call('POST', path, b, media)
         res += j.get(key, []); nxt = j.get('nextToken')
         if not nxt:
-            return res
+            return day_bids.fix(res)
 
 
 def lst_sb_v4(ads, path, media, key):
@@ -101,7 +102,7 @@ def sb_keywords(ads):
                      accept='application/vnd.sbkeyword.v3.2+json')
         res += j
         if len(j) < 1000:
-            return res
+            return day_bids.fix(res, sb=True)
         start += 1000
 
 
