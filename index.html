@@ -315,6 +315,13 @@ function offAds(p, cs) {
   const t = ['SB', 'SBV'].filter(a => cs.some(c => c.ad_type === a && isOff(p, c)) && !cs.some(c => c.ad_type === a && !isOff(p, c)));
   return t.length ? ` <span class="muted" style="font-size:11px">${t.map(a => a === 'SB' ? 'SB' : 'SB-Video').join(' und ')} vorhanden, aber pausiert</span>` : '';
 }
+/* Alte Sammel-Kampagne (mehrere Keywords, Kampagne pausiert), für die es bei diesem Keyword schon eine aktive eigene Kampagne
+   mit demselben Match-Typ gibt: gehört nicht mehr in die Zeile */
+function oldMulti(p, c, rows) {
+  if (c.ad_type || !isOff(p, c) || !/Kampagne/.test(campState(p, c.campaign_id, c.on, c.off_reason, c.keyword_id, '')[1] || '')) return false;
+  const kws = new Set(); p.ranks.rows.forEach(r => (r.campaigns || []).forEach(x => { if (x.campaign_id === c.campaign_id) kws.add(String(x.keyword_text).toLowerCase()); }));
+  return kws.size > 1 && rows.some(x => !x.ad_type && !x.similar && x.match === c.match && !isOff(p, x));
+}
 // Andere Schreibweisen („… schuh“ statt „… schuhe“) sind eigene Suchbegriffe: nie in der Hauptliste, nur aufklappbar
 function simRows(p, k, rows, cols, rowHtml) {
   if (!rows.length) return '';
@@ -1396,7 +1403,7 @@ function render(p) {
       const at = v.ad[v.ad.length - 1];
       h += `<td class="num">${at == null ? '<span class="muted">–</span>' : at + (at <= 5 ? ' ✅' : '')}</td><td class="mk" colspan="5"></td></tr>`;
     });
-    const csAll = row.campaigns, cs = csAll && csAll.filter(c => !c.similar), sim = (csAll || []).filter(c => c.similar);
+    const csAll = row.campaigns, cs = csAll && csAll.filter(c => !c.similar && !oldMulti(p, c, csAll)), sim = (csAll || []).filter(c => c.similar);
     if (cs) {
       const rowHtml = c => {
         const [con, cwhy] = campState(p, c.campaign_id, c.on, c.off_reason, c.keyword_id, '');
