@@ -160,6 +160,14 @@ def label_of(ent, r0):
 AUTO_ORDER = ['QUERY_HIGH_REL_MATCHES', 'QUERY_BROAD_REL_MATCHES', 'ASIN_SUBSTITUTE_RELATED', 'ASIN_ACCESSORY_RELATED']
 
 
+def pads_by_group(ads):
+    """adGroupId → beworbene ASINs; pausierte Anzeigen zählen nur, wenn die Gruppe keine aktive hat."""
+    on, off = {}, {}
+    for pa in ads:
+        (on if pa.get('state') == 'ENABLED' else off).setdefault(str(pa['adGroupId']), set()).add(pa.get('asin'))
+    return {**off, **on}
+
+
 def auto_section(p, variants, all_camps, all_groups, all_pads, all_targets, by_tid, since, file_date):
     """Auto-Kampagnen des Artikels (laufende Kampagnen, alle 4 Match-Typen auch wenn pausiert) → p['auto_targets'][Zeitraum]."""
     p['actions'] = [a for a in p.get('actions', []) if not re.search(r'-au\d+$', str(a.get('id', '')))]
@@ -324,9 +332,7 @@ def main():
     EP = {'stateFilter': {'include': ['ENABLED', 'PAUSED']}}
     all_camps = {str(x['campaignId']): x for x in lst(c, tok, '/sp/campaigns/list', 'campaign', 'campaigns', EP)}
     all_groups = {str(x['adGroupId']): x for x in lst(c, tok, '/sp/adGroups/list', 'adgroup', 'adGroups', EP)}
-    all_pads = {}
-    for pa in lst(c, tok, '/sp/productAds/list', 'productad', 'productAds', EP):
-        all_pads.setdefault(str(pa['adGroupId']), set()).add(pa.get('asin'))
+    all_pads = pads_by_group(lst(c, tok, '/sp/productAds/list', 'productad', 'productAds', EP))
     all_targets = lst(c, tok, '/sp/targets/list', 'target', 'targetingClauses', EP)
     all_kws = lst(c, tok, '/sp/keywords/list', 'keyword', 'keywords', EP)
     camps = {k: v for k, v in all_camps.items() if v['state'] == 'ENABLED'}
