@@ -340,12 +340,12 @@ function toggleOff(k, btn) {
   const n = t.querySelectorAll(':scope > tbody > tr.isoff, :scope > tr.isoff').length;
   btn.textContent = open ? '▾ ' + n + ' pausierte ausblenden' : '▸ ' + n + ' pausierte anzeigen';
 }
-function campHtml(p, cid, name, tid) {
+function campHtml(p, cid, name, tid, row) {
   const m = (p.campaign_meta || {})[cid];
   if (!m) return esc(name);
   const l = LOG[m.action_id] || {};
   const nm = (l.status === 'executed' || l.status === 'undone') && l.value ? l.value : name;
-  const pill = onoffBtn(p, cid, m.state === 'enabled', '', '', tid || '').trim();
+  const pill = onoffBtn(p, cid, m.state === 'enabled' && !(row && row.on === false), (row && row.on === false && row.off_reason) || '', '', tid || '').trim();
   return `${pill} <span>${esc(nm)}</span> <button class="ren" title="Kampagnennamen ändern" onclick="renameCamp('${m.action_id}', this)">✎</button>${plBtn(cid)}${l.status === 'executed' && l.history ? ` <button class="ren" title="Alten Namen wiederherstellen" onclick="undoName('${m.action_id}')">↺</button>` : ''}`;
 }
 /* Kampagne an/aus: Zustand aus der Tagesdatei, überschrieben durch eine Umschaltung im Tool (Protokoll <aid>-st) */
@@ -929,7 +929,7 @@ function delivCell(p, c, be) {
 function ptRows(p, rows, PP, be, fold) {
   return `<tr class="camprow"><td colspan="9"><table class="ct${OFF_OPEN.has(fold) ? ' showoff' : ''}"><tr><th>Variante</th><th>Kampagne</th><th>Art</th><th class="num">Impr.</th><th class="num">Klicks</th><th class="num">CTR</th><th class="num">Ø CPC</th><th class="num">Best.</th><th class="num" title="Conversion = Bestellungen ÷ Klicks">Conv.</th><th class="num">ACOS</th><th title="Reicht dein Gebot, um ausgespielt zu werden? Vergleich mit Amazons Gebotsvorschlag (niedrig / mittel / hoch). Impr./Tag: letzte 3 Tage gegen die 7 Tage davor.">Ausspielung ⓘ</th><th class="num">Gebot</th><th></th></tr>` + offSort(p, rows).map(c => {
     const x = c.p[PP];
-    return `<tr class="${isOff(p, c) ? 'isoff' : ''}" data-act="${c.action_id}"><td>${esc(c.variant)}</td><td>${campHtml(p, c.campaign_id, c.campaign, c.target_id)}${isOff(p, c) ? reasonTag(p, c.campaign_id, '', c.target_id) : ''}</td><td>${esc(c.expr)}</td>
+    return `<tr class="${isOff(p, c) ? 'isoff' : ''}" data-act="${c.action_id}"><td>${esc(c.variant)}</td><td>${campHtml(p, c.campaign_id, c.campaign, c.target_id, c)}${isOff(p, c) ? reasonTag(p, c.campaign_id, '', c.target_id) : ''}</td><td>${esc(c.expr)}</td>
       <td class="num">${fmtInt(x.impr)}</td><td class="num">${fmtInt(x.clicks)}</td><td class="num">${fmtPct(x.ctr)}</td><td class="num">${fmtEur(x.cpc)}</td><td class="num">${fmtInt(x.orders)}</td><td class="num">${fmtPct(cvrOf(x.orders, x.clicks))}</td><td class="num ${acosClass(x.acos, be)}">${fmtPct(x.acos)}</td>
       ${delivCell(p, c, be)}${bidCell(c.action_id, c.bid)}</tr>`;
   }).join('') + offToggle(fold, offCount(p, rows), 13) + '</table></td></tr>';
