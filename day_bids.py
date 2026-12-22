@@ -10,10 +10,29 @@ STATE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'state', 'night
 _c = None
 
 
+def _refresh():
+    """Aktuellen Stand vom Server holen: Während eines Laufs kann ein neues Zeitfenster begonnen haben."""
+    try:
+        if os.getenv('ANALYSE_SYNC_TOKEN'):
+            import sync_down
+            b = sync_down.get('f=state/nightrule_state.json')
+        else:
+            import ftplib, io, deploy
+            buf = io.BytesIO()
+            with ftplib.FTP(deploy.FTP_HOST, timeout=30) as f:
+                f.login(deploy.FTP_USER, deploy.FTP_PASS); f.set_pasv(True)
+                f.retrbinary('RETR ' + deploy.REMOTE_DIR + '/state/nightrule_state.json', buf.write)
+            b = buf.getvalue()
+        json.loads(b); open(STATE, 'wb').write(b)
+    except Exception as e:
+        print(f'WARNUNG day_bids: Stand der Gebotssenkung nicht abrufbar ({type(e).__name__}) – angezeigte Gebote können gesenkt sein')
+
+
 def _load():
     global _c
     if _c is None:
         _c = {}
+        _refresh()
         try:
             for r in json.load(open(STATE)).values():
                 if r.get('phase') == 'night' and r.get('live'):

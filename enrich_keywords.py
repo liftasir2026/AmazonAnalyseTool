@@ -11,6 +11,7 @@ Aufruf: python3 enrich_keywords.py --sqp <datei> [<datei> ...] --kw <datei> [<da
 Die Dateien sind die von Scale Insights gelieferten JSON-Antworten (Format [{"type":"text","text":"…"}] oder das
 reine JSON-Objekt) von get_search_query_data (mode raw, je Artikel) und get_keyword_performance (7 Tage, mode raw).
 """
+import day_bids
 import argparse, json, os, re, shutil, subprocess
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -105,7 +106,7 @@ def lst_all(cc, tok, path, media, key):
             j = json.load(resp)
         res += j.get(key, []); nxt = j.get('nextToken')
         if not nxt:
-            return res
+            return day_bids.fix(res)   # normales Gebot, auch wenn das Raster gerade senkt
 
 
 from kwmatch import assign  # fehlertolerant, aber jedes Keyword nur bei EINEM Ranking-Keyword

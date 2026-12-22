@@ -976,6 +976,15 @@ function show(key) {
   const p = DATA.products.find(x => x.key === key);
   LOGSETS = [];
   document.getElementById('panel').innerHTML = render(p);
+  bidNote(key);
+}
+// Hinweis über den Tabellen: angezeigt werden immer die normalen Gebote; hier steht, ob gerade nach Uhrzeit gesenkt ist
+async function bidNote(key) {
+  let r; try { r = await (await fetch('api.php?action=nightrule&ts=' + Date.now())).json(); } catch (e) { return; }
+  const el = document.getElementById('bid_note'), x = r && r.rules && r.rules[key]; if (!el || !x || current !== key) return;
+  const now = x.enabled && r.live && x.mode !== 'pause' ? +x.now_pct || 0 : 0, end = (Math.floor(new Date().getHours() / 3) + 1) * 3;
+  const till = x.mode === 'grid' ? ` (Zeitfenster bis ${end} Uhr)` : '';
+  el.innerHTML = 'Alle Gebote auf dieser Seite sind deine <b>normalen Gebote</b>. ' + (now ? `Bei Amazon gelten sie gerade mit <b>${gPct(now)}</b>${till}, das macht das Raster im Tab Nachtregel. Änderst du hier ein Gebot, gib das normale Gebot ein.` : 'Bei Amazon gelten sie gerade unverändert.');
 }
 
 // Ausspielung eines Produkt-/Kategorie-Targets: Gebot gegen Amazons Gebotsvorschlag, dazu Impressionen pro Tag
@@ -1464,6 +1473,7 @@ function render(p) {
   const r = p.ranks || { dates: [], rows: [] };
   const mk = r.rows.find(x => x.market)?.market;
   const ncol = r.dates.length + 7;
+  h += `<div id="bid_note" class="reco">Alle Gebote auf dieser Seite sind deine normalen Gebote, ohne die Senkung nach Uhrzeit.</div>`;
   h += `<h2>Organisches Ranking, Markt &amp; Kampagnen <span class="hint">Top 10 Keywords nach Suchvolumen · Ranking letzte 7 Tage + heute · ↳ Zeilen = weitere Varianten (Live-Suche, Seite 1–2, Verlauf ab 29.11.) · grün = besser als Vortag · Markt = alle Käufe unter dem Suchbegriff bei Amazon${mk ? ' (' + esc(mk.period) + ')' : ''}</span></h2><div class="tw"><table class="rk"><tr><th>Keyword</th>${r.dates.map((d, i) => `<th class="num ${i === r.dates.length - 1 ? 'today' : ''}">${i === r.dates.length - 1 ? 'Heute' : dShort(d)}</th>`).join('')}<th class="num">Anzeige heute</th><th class="num mk">Suchen</th><th class="num mk">Käufe Markt</th><th class="num mk">Conv. Markt</th><th class="num mk">eure Käufe</th><th class="num mk">eure Conv.</th></tr>`;
   r.rows.slice().sort((x, y) => (y.market?.searches ?? -1) - (x.market?.searches ?? -1)).forEach(row => {
     const m = row.market;
