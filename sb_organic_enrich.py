@@ -22,24 +22,9 @@ import argparse, datetime, gzip, json, os, re, shutil, sys, time, urllib.error, 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import ads_daily as A  # cfg(), token(), req(), API
-import difflib
 
 
-def _norm(t):
-    t = t.lower().strip()
-    for x, y in (('ä', 'ae'), ('ö', 'oe'), ('ü', 'ue'), ('ß', 'ss')):
-        t = t.replace(x, y)
-    return re.sub(r'[\s\-_.]+', '', t)
-
-
-def similar(text, kw):
-    """Gleiche Fehlertoleranz wie enrich_keywords.py."""
-    a, b = _norm(text), _norm(kw)
-    if a == b:
-        return 'genau' if text.strip().lower() == kw.strip().lower() else 'schreibweise'
-    if abs(len(a) - len(b)) <= 2 and difflib.SequenceMatcher(None, a, b).ratio() >= 0.93:
-        return 'tippfehler'
-    return None
+from kwmatch import assign  # fehlertolerant, aber jedes Keyword nur bei EINEM Ranking-Keyword
 
 
 class Ads:
@@ -245,7 +230,7 @@ for p in data['products']:
             asins = (g['live'] or g['asins']) & set(variants)   # pausierte Anzeigen (z. B. altes 2er-Video) nicht mitzählen
             if not asins:
                 continue
-            sim = similar(k['keywordText'], row['keyword'])
+            sim = assign(k['keywordText'], row['keyword'], [r['keyword'] for r in p['ranks']['rows']])
             if not sim:
                 continue
             cc = sb_camps.get(str(k['campaignId']), {})

@@ -86,7 +86,7 @@ if a.ads:
             p7 = r['p']['7']
             perf[r['id']] = {'CPC': p7['cpc'], 'Clicks': p7['clicks'], 'Orders': p7['orders'], 'Spend': p7['cost'], 'ACOS': p7['acos']}
 
-import difflib, sys, urllib.request
+import sys, urllib.request
 sys.path.insert(0, HERE)
 from ads_daily import cfg as ads_cfg, token as ads_token
 
@@ -108,21 +108,7 @@ def lst_all(cc, tok, path, media, key):
             return res
 
 
-def norm(t):
-    t = t.lower().strip()
-    for x, y in (('ä', 'ae'), ('ö', 'oe'), ('ü', 'ue'), ('ß', 'ss')):
-        t = t.replace(x, y)
-    return re.sub(r'[\s\-_.]+', '', t)
-
-
-def similar(text, kw):
-    a, b = norm(text), norm(kw)
-    if a == b:
-        return 'genau' if text.strip().lower() == kw.strip().lower() else 'schreibweise'
-    # Tippfehler: höchstens 1–2 Zeichen Unterschied bei ähnlicher Länge
-    if abs(len(a) - len(b)) <= 2 and difflib.SequenceMatcher(None, a, b).ratio() >= 0.93:
-        return 'tippfehler'
-    return None
+from kwmatch import assign  # fehlertolerant, aber jedes Keyword nur bei EINEM Ranking-Keyword
 
 
 _cc = ads_cfg(); _tok = ads_token(_cc)
@@ -170,7 +156,7 @@ for p in data['products']:
             asins = ALL['pads'].get(str(k['adGroupId']), set()) & set(variants)
             if not asins:
                 continue
-            sim = similar(k['keywordText'], row['keyword'])
+            sim = assign(k['keywordText'], row['keyword'], [r['keyword'] for r in p['ranks']['rows']])
             if not sim:
                 continue
             cc = ALL['camps'].get(str(k['campaignId']), {}); ag = ALL['groups'].get(str(k['adGroupId']), {})
