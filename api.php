@@ -204,7 +204,13 @@ function ads_current(array $a): array {
     }
     if (!$o) fail('Objekt bei Amazon nicht gefunden', 404);
     if ($t === 'campaign_name') $v = (string)$o['name'];
-    elseif (str_ends_with($t, '_bid')) $v = isset($o['bid']) ? round((float)$o['bid'], 2) : null;
+    elseif (str_ends_with($t, '_bid')) {
+        $v = isset($o['bid']) ? round((float)$o['bid'], 2) : null;
+        if ($v === null && !empty($o['adGroupId'])) {   // ohne eigenes Gebot gilt das Standardgebot der Anzeigengruppe
+            $g = ads('POST', '/sp/adGroups/list', MEDIA['ad_group'], ['adGroupIdFilter' => ['include' => [(string)$o['adGroupId']]]])['adGroups'][0] ?? [];
+            if (isset($g['defaultBid'])) $v = round((float)$g['defaultBid'], 2);
+        }
+    }
     elseif (str_ends_with($t, '_state')) $v = strtolower((string)$o['state']);
     else { $v = 0; foreach ($o['dynamicBidding']['placementBidding'] ?? [] as $pb) if ($pb['placement'] === 'PLACEMENT_TOP') $v = (int)$pb['percentage']; }
     return [$v, $o];

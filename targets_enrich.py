@@ -177,8 +177,9 @@ def auto_section(p, variants, all_camps, all_groups, all_pads, all_targets, by_t
     ent = [x for x in ent if is_on(x) or x[3] not in running or summarize(by_tid.get(str(x[2]['targetId']), []), since['14'])['impr']]
     ent.sort(key=lambda x: (not is_on(x), x[1], x[0]))
     out = {k: [] for k in since}
-    for n, (_, _, t, ty, cc, gg, ours) in enumerate(ent, 1):
-        tid = str(t['targetId']); bid = t.get('bid') or gg.get('defaultBid'); aid = f"{file_date}-{p['key']}-au{n}"
+    for _, _, t, ty, cc, gg, ours in ent:
+        # ID aus der Target-ID: bleibt gleich, auch wenn sich die Reihenfolge ändert
+        tid = str(t['targetId']); bid = t.get('bid') or gg.get('defaultBid'); aid = f"{file_date}-{p['key']}-au{tid}"
         off = [w for w, st in (('Anzeigengruppe', gg['state']), ('Target', t['state'])) if st != 'ENABLED']
         base = {'name': AUTO[ty], 'auto_type': ty, 'campaign': cc['name'], 'campaign_id': str(t['campaignId']), 'entity_id': tid, 'kind': 'target',
                 'variant': ', '.join(sorted(variants[a] for a in ours)), 'on': not off, 'off_reason': ', '.join(w + ' pausiert' for w in off),
