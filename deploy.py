@@ -55,8 +55,25 @@ def check_fresh():
     d = load('latest.json'); day = d.get('file_date') or ''; bad = []
     if day != (load('index.json') or [''])[-1]:
         bad.append('data/index.json endet nicht mit ' + day)
+    tage = {}
+
+    def frueher(aid):
+        """Ziel, das api.php unter dieser Nummer findet: Es sucht in der Datei des Datums, mit dem die Nummer beginnt."""
+        t = aid[:10]
+        if t not in tage:
+            try:
+                tage[t] = {a['id']: str(a.get('entity_id')) for q in load(t + '.json')['products'] for a in q.get('actions') or []}
+            except (FileNotFoundError, ValueError):
+                tage[t] = {}
+        return tage[t].get(aid)
+
     want = (datetime.date.fromisoformat(day) - datetime.timedelta(days=1)).isoformat()
     for p in d['products']:
+        if p.get('profit') and p.get('profit_fetched') != day:
+            bad.append(f"{p['key']}: Gewinn aus Sellerboard vom {p.get('profit_fetched')} statt {day}")
+        tot = [a for a in p.get('actions') or [] if not str(a.get('id', '')).startswith(day) and str(a.get('entity_id')) != frueher(str(a.get('id', '')))]
+        if tot:
+            bad.append(f"{p['key']}: {len(tot)} Aktionen mit alter Nummer, die ihr Ziel nicht finden (z. B. {tot[0].get('id')})")
         to = ((p.get('product_targets') or {}).get('period') or {}).get('to')
         if to != want:
             bad.append(f"{p['key']}: Produkt-Targets bis {to} statt {want}")
