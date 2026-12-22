@@ -150,6 +150,7 @@ if sqp_per:
 SBC = 'application/vnd.sbcampaignresource.v4+json'; SBA = 'application/vnd.sbadresource.v4+json'
 sb_camps = {str(x['campaignId']): x for x in lst_sb_v4(ads, '/sb/v4/campaigns/list', SBC, 'campaigns')}
 sb_ads = lst_sb_v4(ads, '/sb/v4/ads/list', SBA, 'ads')
+sb_gstate = {str(x['adGroupId']): x.get('state') for x in lst_sb_v4(ads, '/sb/v4/adGroups/list', 'application/vnd.sbadgroupresource.v4+json', 'adGroups')}
 sb_ag = {}  # adGroupId → {'asins' (alle Anzeigen, für Werbekäufe), 'live' (nur aktive Anzeigen, für die Größe), 'video', 'on', 'serving'}
 for ad in sorted(sb_ads, key=lambda x: x.get('state') == 'ENABLED'):  # aktive zuletzt → deren Status zählt
     cr = ad.get('creative') or {}
@@ -236,12 +237,14 @@ for p in data['products']:
             cc = sb_camps.get(str(k['campaignId']), {})
             off = []
             if cc.get('state') != 'ENABLED': off.append('Kampagne ' + ('pausiert' if cc.get('state') == 'PAUSED' else 'archiviert'))
+            if sb_gstate.get(str(k['adGroupId'])) != 'ENABLED': off.append('Anzeigengruppe pausiert')
             if not g['on']: off.append('Anzeige pausiert')
             if str(k.get('state')).lower() != 'enabled': off.append('Keyword pausiert')
             if g['serving'] and g['serving'] not in ('AD_STATUS_LIVE',) and not off:
                 off.append('Amazon: ' + g['serving'].replace('AD_STATUS_', '').replace('_', ' ').lower())
             m = sbperf.get(str(k['keywordId']), {})
-            if off and off != ['Keyword pausiert'] and not num(m.get('cost')):
+            own = sim == 'genau' and cc.get('state') == 'ENABLED'  # eigenes Keyword, nur Gruppe/Anzeige aus → als pausiert zeigen
+            if off and off != ['Keyword pausiert'] and not own and not num(m.get('cost')):
                 continue  # Kampagne/Anzeige aus und keine Kosten in der Woche → nicht anzeigen; nur Keyword pausiert → anzeigen
             cl, imp, cost, pur, sal = num(m.get('clicks')), num(m.get('impressions')), num(m.get('cost')), num(m.get('purchases')), num(m.get('sales'))
             tos = m.get('topOfSearchImpressionShare')

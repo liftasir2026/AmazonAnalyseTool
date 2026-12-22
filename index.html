@@ -170,6 +170,7 @@
     .kk-rules { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; margin-top: 10px; font-size: 12.5px; line-height: 1.45; } .kk-rules > div { background: var(--panel2); border-radius: 10px; padding: 10px 12px; }
     @media (max-width: 1100px) { .kk-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
     @media (max-width: 700px) { .kk-grid { grid-template-columns: 1fr; } .kk-flow { flex-direction: column; } .kk-flow i { transform: rotate(90deg); } .kk-top, .kk-goal { min-height: 0; } }
+    .simb tr.simr { display: none; } .simb.open tr.simr { display: table-row; } .simb .ar { display: inline-block; } .simb.open .ar { transform: rotate(90deg); }
     table.ct tr.isoff, table.fold tr.isoff { display: none; } table.fold.showoff tr.isoff { display: table-row; } table.ct.showoff tr.isoff { display: table-row; }
     table.ct tr.offtgl td, table.fold tr.offtgl td { padding-top: 4px; border-bottom: 0; }
     .chg { display: inline-block; font-size: 10px; font-weight: 700; color: var(--chg); background: var(--chg-bg); border-radius: 8px; padding: 1px 6px; margin-left: 4px; }
@@ -313,6 +314,12 @@ const offSort = (p, rows) => rows.slice().sort((a, b) => isOff(p, a) - isOff(p, 
 function offAds(p, cs) {
   const t = ['SB', 'SBV'].filter(a => cs.some(c => c.ad_type === a && isOff(p, c)) && !cs.some(c => c.ad_type === a && !isOff(p, c)));
   return t.length ? ` <span class="muted" style="font-size:11px">${t.map(a => a === 'SB' ? 'SB' : 'SB-Video').join(' und ')} vorhanden, aber pausiert</span>` : '';
+}
+// Andere Schreibweisen („… schuh“ statt „… schuhe“) sind eigene Suchbegriffe: nie in der Hauptliste, nur aufklappbar
+function simRows(p, k, rows, cols, rowHtml) {
+  if (!rows.length) return '';
+  const on = rows.filter(c => !isOff(p, c)).length, open = OFF_OPEN.has(k);
+  return `<tbody class="simb${open ? ' open' : ''}"><tr class="offtgl"><td colspan="${cols}"><button class="ren" onclick="const b=this.closest('tbody'),o=b.classList.toggle('open');o?OFF_OPEN.add('${esc(k)}'):OFF_OPEN.delete('${esc(k)}');try{localStorage.setItem('analyse_off_open',JSON.stringify([...OFF_OPEN]))}catch(e){}"><span class="ar">▸</span> ${rows.length} mit ähnlichem Suchbegriff</button> <span class="muted" style="font-size:11px">${on} davon aktiv · gehören nicht zu diesem Keyword</span></td></tr>${rows.map(c => rowHtml(c).replace('<tr class="isoff"', '<tr class="simr"').replace('<tr class=""', '<tr class="simr"')).join('')}</tbody>`;
 }
 function offToggle(k, n, cols, note) {
   if (!n) return '';
@@ -1367,14 +1374,14 @@ function render(p) {
   h += `<h2>Organisches Ranking, Markt &amp; Kampagnen <span class="hint">Top 10 Keywords nach Suchvolumen · Ranking letzte 7 Tage + heute · ↳ Zeilen = weitere Varianten (Live-Suche, Seite 1–2, Verlauf ab 29.11.) · grün = besser als Vortag · Markt = alle Käufe unter dem Suchbegriff bei Amazon${mk ? ' (' + esc(mk.period) + ')' : ''}</span></h2><div class="tw"><table class="rk"><tr><th>Keyword</th>${r.dates.map((d, i) => `<th class="num ${i === r.dates.length - 1 ? 'today' : ''}">${i === r.dates.length - 1 ? 'Heute' : dShort(d)}</th>`).join('')}<th class="num">Anzeige heute</th><th class="num mk">Suchen</th><th class="num mk">Käufe Markt</th><th class="num mk">Conv. Markt</th><th class="num mk">eure Käufe</th><th class="num mk">eure Conv.</th></tr>`;
   r.rows.slice().sort((x, y) => (y.market?.searches ?? -1) - (x.market?.searches ?? -1)).forEach(row => {
     const m = row.market;
-    const kwEnts = chOf(new Set((row.campaigns || []).map(c => String(c.keyword_id))));
+    const kwEnts = chOf(new Set((row.campaigns || []).filter(c => !c.similar).map(c => String(c.keyword_id))));
     const nf = (KWF[p.key] || {})[row.keyword];
     h += `<tr class="kwrow ${kwEnts.some(c => c.status === 'executed' && isRecent(c)) ? 'waschg' : ''}${nf ? ' noads' : ''}"><td><b>${esc(row.keyword)}</b>${nf ? `<button class="noadtag" title="Warum wird das nicht beworben?" onclick="openNoAds('${esc(p.key)}', '${esc(row.keyword).replace(/'/g, '&#39;')}')">⚑ ${esc(nf.label || 'nicht beworben')}</button>` : ''}${row.variants && Object.keys(row.variants).length > 1 ? ' <span class="muted" style="font-size:11px">1er</span>' : ''}${kwEnts.some(c => c.status === 'executed' && isRecent(c)) ? '<span class="chg">geändert</span>' : ''}${logBtn('Keyword „' + row.keyword + '“', kwEnts)}</td>`;
     row.organic.forEach((v, i) => {
       let prev = null; for (let j = i - 1; j >= 0; j--) if (row.organic[j] != null) { prev = row.organic[j]; break; }
       h += rankCell(v, prev, (row.ads || [])[i]).replace('<td class="num', i === row.organic.length - 1 ? '<td class="num today' : '<td class="num');
     });
-    const tl = (row.campaigns || []).filter(c => c.on && c.tos_last).sort((a, b) => b.tos_last[0].localeCompare(a.tos_last[0]) || b.tos_last[1] - a.tos_last[1])[0];
+    const tl = (row.campaigns || []).filter(c => !c.similar && c.on && c.tos_last).sort((a, b) => b.tos_last[0].localeCompare(a.tos_last[0]) || b.tos_last[1] - a.tos_last[1])[0];
     h += `<td class="num">${row.ad_today == null ? '–' : row.ad_today}${row.ad_today != null && row.ad_today <= 5 ? ' ✅' : ''}${tl ? `<div class="${tosCls(tl.tos_last[1])}" style="font-size:11px" title="höchster Top-of-Search-Anteil eurer aktiven Kampagnen am ${dShort(tl.tos_last[0])}">TOS ${fmtPct(tl.tos_last[1])}</div>` : ''}</td>`;
     h += m ? `<td class="num mk">${fmtInt(m.searches)}</td><td class="num mk">${fmtInt(m.purchases)}</td><td class="num mk">${fmtPct(m.cvr)}</td><td class="num mk" title="${m.by_variant ? 'Alle Varianten: ' + Object.entries(m.by_variant).map(([k, v]) => k + ' ' + v.purchases + ' Käufe / ' + v.clicks + ' Klicks').join(' · ') : 'nur Haupt-ASIN (1er)'}">${fmtInt(m.our_purchases)} <span class="muted">(${fmtPct(m.purchase_share)})</span>${orgHtml(m)}</td><td class="num mk ${m.our_cvr != null && m.cvr != null ? (m.our_cvr >= m.cvr ? 'green' : 'red') : ''}">${fmtPct(m.our_cvr)}</td></tr>`
       : `<td class="num mk muted" colspan="5">keine Marktdaten</td></tr>`;
@@ -1389,16 +1396,17 @@ function render(p) {
       const at = v.ad[v.ad.length - 1];
       h += `<td class="num">${at == null ? '<span class="muted">–</span>' : at + (at <= 5 ? ' ✅' : '')}</td><td class="mk" colspan="5"></td></tr>`;
     });
-    const cs = row.campaigns;
+    const csAll = row.campaigns, cs = csAll && csAll.filter(c => !c.similar), sim = (csAll || []).filter(c => c.similar);
     if (cs) {
-      h += `<tr class="camprow"><td colspan="${ncol}">${cs.length ? `<div class="muted" style="font-size:12px;margin:2px 0 4px">Kampagnenwerte: 7 Tage ${p.ranks.camp_window ? fmtD(p.ranks.camp_window[0]) + '–' + fmtD(p.ranks.camp_window[1]) : ''} (bis vorgestern, gestern ist wegen nachlaufender Bestellungen noch ungenau)</div><table class="ct${OFF_OPEN.has('kw:' + row.keyword) ? ' showoff' : ''}"><tr><th>Variante</th><th>Kampagne</th><th>Match</th><th class="num">Impr.</th><th class="num">Klicks</th><th class="num">CTR</th><th class="num">Ø CPC</th><th class="num">Best.</th><th class="num" title="Conversion = Bestellungen ÷ Klicks">Conv.</th><th class="num">ACOS</th><th class="num" title="Top-of-Search-Impression-Share: Anteil eurer Anzeige an allen Impressionen ganz oben auf Seite 1 für die Suchbegriffe dieses Keywords. Grün ab 30 %, gelb 10–30 %, rot unter 10 %. Klein darunter: letzter Tag mit Daten.">TOS-Anteil ⓘ</th><th class="num">Gebot</th><th></th></tr>` + offSort(p, cs).map(c => {
+      const rowHtml = c => {
         const [con, cwhy] = campState(p, c.campaign_id, c.on, c.off_reason, c.keyword_id, '');
         const pill = onoffBtn(p, c.campaign_id, c.on, c.off_reason, c.keyword_id, '');
         const cn = campHtml(p, c.campaign_id, c.campaign).replace(/^<(span|button) class="onoff[^>]*>[^<]*<\/(span|button)> /, '');
         return `<tr class="${con === false ? 'isoff' : ''}" data-act="${c.action_id}"><td>${esc(c.variant)}</td><td>${pill}${cn}${con === false ? reasonTag(p, c.campaign_id, c.keyword_id, '') : ''}${con === false && cwhy ? `<div class="muted" style="font-size:11px">${esc(cwhy)}</div>` : ''}</td><td>${c.ad_type ? `<span class="pill" style="background:#ede7f6;color:#4527a0;font-size:10px;padding:1px 5px;border-radius:8px;margin-right:4px" title="Sponsored Brands${c.ad_type === 'SBV' ? ' Video' : ''} · nur Anzeige, Gebot hier nicht änderbar">${c.ad_type === 'SBV' ? 'SB-Video' : 'SB'}</span>` : ''}${esc(c.match)}${c.similar ? `<div class="muted" style="font-size:11px">als „${esc(c.keyword_text)}“</div>` : ''}</td>
           <td class="num">${fmtInt(c.impr_7d)}</td><td class="num">${fmtInt(c.clicks_7d)}</td><td class="num">${fmtPct(c.ctr_7d)}</td><td class="num">${fmtEur(c.cpc_7d)}</td><td class="num">${fmtInt(c.orders_7d)}</td><td class="num">${fmtPct(cvrOf(c.orders_7d, c.clicks_7d))}</td><td class="num ${acosClass(c.acos_7d, be)}">${fmtPct(c.acos_7d)}</td>${tosCell(c)}
           ${bidCell(c.action_id, c.bid)}</tr>`;
-      }).join('') + offToggle('kw:' + row.keyword, offCount(p, cs), 13, offAds(p, cs)) + '</table>' : '<span class="muted">Kein Keyword mit diesem Text (auch nicht in anderer Schreibweise) in einer Anzeigengruppe dieses Artikels.</span>'}</td></tr>`;
+      };
+      h += `<tr class="camprow"><td colspan="${ncol}">${csAll.length ? `<div class="muted" style="font-size:12px;margin:2px 0 4px">Kampagnenwerte: 7 Tage ${p.ranks.camp_window ? fmtD(p.ranks.camp_window[0]) + '–' + fmtD(p.ranks.camp_window[1]) : ''} (bis vorgestern, gestern ist wegen nachlaufender Bestellungen noch ungenau)</div><table class="ct${OFF_OPEN.has('kw:' + row.keyword) ? ' showoff' : ''}"><tr><th>Variante</th><th>Kampagne</th><th>Match</th><th class="num">Impr.</th><th class="num">Klicks</th><th class="num">CTR</th><th class="num">Ø CPC</th><th class="num">Best.</th><th class="num" title="Conversion = Bestellungen ÷ Klicks">Conv.</th><th class="num">ACOS</th><th class="num" title="Top-of-Search-Impression-Share: Anteil eurer Anzeige an allen Impressionen ganz oben auf Seite 1 für die Suchbegriffe dieses Keywords. Grün ab 30 %, gelb 10–30 %, rot unter 10 %. Klein darunter: letzter Tag mit Daten.">TOS-Anteil ⓘ</th><th class="num">Gebot</th><th></th></tr>` + offSort(p, cs).map(rowHtml).join('') + offToggle('kw:' + row.keyword, offCount(p, cs), 13, offAds(p, cs)) + simRows(p, 'sim:' + p.key + ':' + row.keyword, offSort(p, sim), 13, rowHtml) + '</table>' : '<span class="muted">Kein Keyword mit diesem Text (auch nicht in anderer Schreibweise) in einer Anzeigengruppe dieses Artikels.</span>'}</td></tr>`;
     }
   });
   h += `</table></div><div class="muted" style="font-size:11px;margin-top:4px">Markt: Amazon Search Query Performance (alle Anbieter, ca. 30 Tage, endet mit der letzten vollständigen Woche). eure Conv. grün = besser als der Markt. Gebot speichern gilt sofort bei Amazon (06–22 Uhr, max. ±30 % pro Schritt, 0,10–3,00 €); die Nachtregel senkt ab 21 Uhr weiter relativ zum gesetzten Gebot.</div>`;
