@@ -155,8 +155,8 @@
     .ren:hover { color: var(--text); }
     .disc { background: var(--disc-bg); border: 1px solid var(--disc-b); color: var(--disc-t); font-size: 12px; padding: 7px 10px; border-radius: 8px; margin: 6px 0; }
     tr.isoff td { color: var(--muted); }
-    table.ct tr.isoff { display: none; } table.ct.showoff tr.isoff { display: table-row; }
-    table.ct tr.offtgl td { padding-top: 4px; border-bottom: 0; }
+    table.ct tr.isoff, table.fold tr.isoff { display: none; } table.fold.showoff tr.isoff { display: table-row; } table.ct.showoff tr.isoff { display: table-row; }
+    table.ct tr.offtgl td, table.fold tr.offtgl td { padding-top: 4px; border-bottom: 0; }
     .chg { display: inline-block; font-size: 10px; font-weight: 700; color: var(--chg); background: var(--chg-bg); border-radius: 8px; padding: 1px 6px; margin-left: 4px; }
     .loglink { font-size: 11px; color: var(--link); cursor: pointer; text-decoration: underline; background: none; border: 0; padding: 0; margin-left: 6px; }
     tr.waschg > td:first-child { box-shadow: inset 3px 0 0 #f0b429; }
@@ -1369,20 +1369,22 @@ function render(p) {
     : t.kw_text ? `<span class="muted" style="font-size:11px">Keyword ${esc(t.match || '')}</span> <b>${esc(t.kw_text)}</b>`
     : t.target_asin ? `<span class="muted" style="font-size:11px">Produkt</span> <b>${esc(t.target_title || 'Titel noch nicht geladen')}</b><div class="muted" style="font-size:11px">${t.target_brand ? esc(t.target_brand) + ' · ' : ''}<a href="https://www.amazon.de/dp/${esc(t.target_asin)}" target="_blank" rel="noopener">${esc(t.target_asin)}</a>${/erweitert/.test(t.name) ? ' (erweitert)' : ''}</div>`
     : `<span class="muted" style="font-size:11px">Auto</span> <b>${esc(t.name)}</b>`;
-  const tTable = (rows, title, hint) => `<div><h3 style="margin:14px 0 6px">${title} <span class="hint">${hint}</span></h3><div class="tw"><table><tr><th>Keyword / Target</th><th class="num">Impr.</th><th class="num">Klicks</th><th class="num">CTR</th><th class="num">Ø CPC</th><th class="num">Kosten</th><th class="num">Best.</th><th class="num">ACOS</th><th class="num">Conv.</th><th class="num">Gebot</th><th></th></tr>` +
-    ((rows || []).map(t => {
+  // fold = Schlüssel: pausierte Zeilen ans Ende und einklappbar
+  const tOff = t => campState(p, t.campaign_id, t.on, t.off_reason, t.kind === 'keyword' ? t.entity_id : '', t.kind && t.kind !== 'keyword' ? t.entity_id : '')[0] === false;
+  const tTable = (rows, title, hint, fold) => `<div><h3 style="margin:14px 0 6px">${title} <span class="hint">${hint}</span></h3><div class="tw"><table class="${fold ? 'fold' + (OFF_OPEN.has(fold) ? ' showoff' : '') : ''}"><tr><th>Keyword / Target</th><th class="num">Impr.</th><th class="num">Klicks</th><th class="num">CTR</th><th class="num">Ø CPC</th><th class="num">Kosten</th><th class="num">Best.</th><th class="num">ACOS</th><th class="num">Conv.</th><th class="num">Gebot</th><th></th></tr>` +
+    ((fold ? rows.slice().sort((a, b) => tOff(a) - tOff(b)) : rows || []).map(t => {
       const [ton, twhy] = campState(p, t.campaign_id, t.on, t.off_reason, t.kind === 'keyword' ? t.entity_id : '', t.kind && t.kind !== 'keyword' ? t.entity_id : ''); const off = ton === false; t = Object.assign({}, t, { off_reason: twhy });
       const st = onoffBtn(p, t.campaign_id, t.on, t.off_reason, t.kind === 'keyword' ? t.entity_id : '', t.kind && t.kind !== 'keyword' ? t.entity_id : '');
       const camp = t.campaign_id && (p.campaign_meta || {})[t.campaign_id] ? campHtml(p, t.campaign_id, t.campaign).replace(/^<(span|button) class="onoff[^>]*>[^<]*<\/(span|button)> /, '') : esc(t.campaign || '');
       return `<tr class="${off ? 'isoff' : ''}" ${t.action_id ? `data-act="${t.action_id}"` : ''}><td class="wrap">${st}${tWhat(t)}${badTag(p, t.entity_id)}${off ? reasonTag(p, t.campaign_id, t.kind === 'keyword' ? t.entity_id : '', t.kind && t.kind !== 'keyword' ? t.entity_id : '') : ''}${t.live_since ? `<div class="muted" style="font-size:11px">${t.live_since < '2001' ? 'schon vor dem 16.12. aktiv' : 'aktiv seit ' + dShort(t.live_since)}</div>` : ''}<div style="font-size:11px;margin-top:1px">beworben: <b>${esc(p.name)}${t.variant ? ' ' + esc(t.variant) : ''}</b></div><div class="muted" style="font-size:11px">${camp}${off && t.off_reason ? ' · ' + esc(t.off_reason) : ''}</div></td>
         <td class="num">${fmtInt(t.impr)}</td><td class="num">${fmtInt(t.clicks)}</td><td class="num">${fmtPct(t.ctr)}</td><td class="num">${fmtEur(t.cpc)}</td><td class="num">${fmtEur(t.spend)}</td><td class="num">${fmtInt(t.orders)}</td><td class="num ${acosClass(t.acos, be)}">${t.acos == null && t.spend ? '∞' : fmtPct(t.acos)}</td><td class="num">${fmtPct(t.cvr)}</td>
         ${t.action_id ? bidCell(t.action_id, t.bid) : `<td class="num">${fmtEur(t.bid)}</td><td></td>`}</tr>`;
-    }).join('') || '<tr><td colspan="11" class="muted">Keine Einträge.</td></tr>') +
+    }).join('') || '<tr><td colspan="11" class="muted">Keine Einträge.</td></tr>') + (fold ? offToggle(fold, rows.filter(tOff).length, 11) : '') +
     `</table></div></div>`;
   if (p.auto_targets) {
     const ap = p.auto_targets[TPERIOD] ? TPERIOD : '14', al = Object.fromEntries(PERIODS), rows = p.auto_targets[ap] || [];
     const bud = {}; rows.forEach(t => bud[t.campaign_id] = t.budget); const n = Object.keys(bud).length;
-    const auto = `<h2>Auto-Kampagnen <span class="hint">gehen in die Breite und finden neue Suchbegriffe · ${n} ${n === 1 ? 'Kampagne' : 'Kampagnen'} · Tagesbudget ${fmtEur(Object.values(bud).reduce((a, b) => a + (+b || 0), 0))} · Zeitraum:</span> ${PERIODS.map(([x]) => pBtn(p, x, al[x], x === ap, !p.auto_targets[x])).join(' ')}</h2>${ap === '1' ? YDISC : ''}` + tTable(rows, '', '').replace(/<h3[^>]*>.*?<\/h3>/, '');
+    const auto = `<h2>Auto-Kampagnen <span class="hint">gehen in die Breite und finden neue Suchbegriffe · ${n} ${n === 1 ? 'Kampagne' : 'Kampagnen'} · Tagesbudget ${fmtEur(Object.values(bud).reduce((a, b) => a + (+b || 0), 0))} · Zeitraum:</span> ${PERIODS.map(([x]) => pBtn(p, x, al[x], x === ap, !p.auto_targets[x])).join(' ')}</h2>${ap === '1' ? YDISC : ''}` + tTable(rows, '', '', 'auto:' + p.key).replace(/<h3[^>]*>.*?<\/h3>/, '');
     h = h.slice(0, autoPos) + auto + h.slice(autoPos);
   }
   const tbp = p.targets_by_period || { '14': { good: p.targets_good, bad: p.targets_bad } };
