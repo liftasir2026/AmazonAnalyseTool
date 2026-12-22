@@ -202,6 +202,90 @@ def auto_section(p, variants, all_camps, all_groups, all_pads, all_targets, by_t
     return {x['campaign_id'] for x in out['14']}
 
 
+BIDREC = 'application/vnd.spthemebasedbidrecommendation.v4+json'
+
+
+def bid_suggestions(c, tok, tgs):
+    """Amazons Gebotsvorschlag [niedrig, mittel, hoch] je Produkt-/Kategorie-Target → {targetId: [..]}. Fehler sind nicht fatal."""
+    kind = {'ASIN_SAME_AS': 'PAT_ASIN', 'ASIN_EXPANDED_FROM': 'PAT_ASIN', 'ASIN_CATEGORY_SAME_AS': 'PAT_CATEGORY'}
+    grp, out = {}, {}
+    for t in tgs:
+        e = next((e for e in t.get('expression') or [] if e.get('type') in kind), None)
+        if e:
+            grp.setdefault((str(t['campaignId']), str(t['adGroupId'])), {}).setdefault((kind[e['type']], e['value'].upper()), []).append(str(t['targetId']))
+    for (cid, gid), ex in grp.items():
+        keys = list(ex)
+        for i in range(0, len(keys), 100):
+            body = {'recommendationType': 'BIDS_FOR_EXISTING_AD_GROUP', 'campaignId': cid, 'adGroupId': gid,
+                    'targetingExpressions': [{'type': a, 'value': b} for a, b in keys[i:i + 100]]}
+            for attempt in range(3):
+                try:
+                    rq = urllib.request.Request('https://advertising-api-eu.amazon.com/sp/targets/bid/recommendations', data=json.dumps(body).encode(), method='POST',
+                                                headers={'Authorization': 'Bearer ' + tok, 'Amazon-Advertising-API-ClientId': c['client_id'],
+                                                         'Amazon-Advertising-API-Scope': str(c['profile_id']), 'Content-Type': BIDREC, 'Accept': BIDREC})
+                    with urllib.request.urlopen(rq, timeout=60) as r:
+                        j = json.load(r)
+                    for th in (j.get('bidRecommendations') or [])[:1]:
+                        for x in th.get('bidRecommendationsForTargetingExpressions') or []:
+                            te = x['targetingExpression']; v = [round(float(b['suggestedBid']), 2) for b in x.get('bidValues') or []]
+                            if len(v) == 3:
+                                for tid in ex.get((te['type'], str(te['value']).upper()), []):
+                                    out[tid] = v
+                    break
+                except (urllib.error.URLError, ConnectionError, TimeoutError, KeyError, ValueError) as e:
+                    if isinstance(e, urllib.error.HTTPError) and e.code in (429, 500, 502, 503) and attempt < 2:
+                        time.sleep(5 * (attempt + 1)); continue
+                    print('Gebotsvorschlag fehlt für Gruppe', gid, e); break
+    return out
+
+
+def delivery(rows, end):
+    """Impressionen pro Tag: letzte 3 Tage und die 7 Tage davor (end = letzter Datentag, ISO)."""
+    e = datetime.date.fromisoformat(end)
+    day = lambda n: (e - datetime.timedelta(days=n)).isoformat()
+    s = lambda a, b: sum(x.get('impressions') or 0 for x in rows if day(b) <= x['date'] <= day(a))
+    return {'d3': round(s(0, 2) / 3), 'd7': round(s(3, 9) / 7)}
+
+
+def category_section(p, variants, all_camps, all_groups, all_pads, all_targets, by_tid, since, file_date):
+    """Kategorie-Kampagnen des Artikels → p['category_targets'] (gleiche Zeilen wie die Produkt-Targets)."""
+    p['actions'] = [a for a in p.get('actions', []) if not re.search(r'-ct\d+$', str(a.get('id', '')))]
+    items = {}
+    for t in all_targets:
+        i = next((i for i, e in enumerate(t.get('expression') or []) if e.get('type') == 'ASIN_CATEGORY_SAME_AS'), None)
+        cc, gg = all_camps.get(str(t['campaignId'])), all_groups.get(str(t['adGroupId']))
+        ours = all_pads.get(str(t['adGroupId']), set()) & set(variants)
+        if i is None or not cc or not gg or not ours:
+            continue
+        tid = str(t['targetId']); rows = by_tid.get(tid, [])
+        off = [w for w, st in (('Kampagne', cc['state']), ('Anzeigengruppe', gg['state']), ('Target', t['state'])) if st != 'ENABLED']
+        if off and not summarize(rows, since['14'])['impr']:
+            continue
+        ex = t['expression']; res = t.get('resolvedExpression') or []
+        cat = str(ex[i]['value'])
+        name = next((str(e['value']) for e in res if e.get('type') == 'ASIN_CATEGORY_SAME_AS'), cat)
+        bid = round(float(t.get('bid') or gg.get('defaultBid')), 2); aid = f"{file_date}-{p['key']}-ct{tid}"
+        items.setdefault(cat, {'category': cat, 'name': name, 'rows': []})['rows'].append({
+            'campaign': cc['name'], 'campaign_id': str(t['campaignId']), 'target_id': tid, 'expr': 'gefiltert' if len(ex) > 1 else 'alle',
+            'variant': ', '.join(sorted(variants[a] for a in ours)), 'on': not off, 'off_reason': ', '.join(w + ' pausiert' for w in off),
+            'bid': bid, 'action_id': aid, 'deliv': delivery(rows, since['14'][1]), 'p': {k: summarize(rows, v) for k, v in since.items()}})
+        p['actions'].append({'id': aid, 'inline': True, 'type': 'target_bid', 'entity_id': tid, 'campaign_id': str(t['campaignId']), 'label': f'Kategorie {name}',
+                             'campaign_name': cc['name'], 'old_value': bid, 'new_value': bid,
+                             'reason': 'Manuelle Gebotsanpassung aus der Produkt-Target-Tabelle', 'priority': 'niedrig'})
+    p['category_targets'] = {'items': list(items.values())}
+    return {r['campaign_id'] for it in items.values() for r in it['rows']}
+
+
+def fill_suggestions(c, tok, data, all_targets):
+    """Gebotsvorschlag an alle Produkt- und Kategorie-Target-Zeilen schreiben."""
+    rows = [r for p in data['products'] for sec in ('product_targets', 'category_targets') for it in (p.get(sec) or {}).get('items', []) for r in it['rows']]
+    ids = {r['target_id'] for r in rows}
+    sug = bid_suggestions(c, tok, [t for t in all_targets if str(t['targetId']) in ids])
+    for r in rows:
+        r['sug'] = sug.get(r['target_id'])
+    print('Gebotsvorschläge:', sum(1 for r in rows if r['sug']), 'von', len(rows))
+
+
 def titles_only():
     f = os.path.join(HERE, 'data', 'latest.json'); data = json.load(open(f))
     fill_titles(data)
@@ -403,7 +487,7 @@ def main():
             it = items.setdefault(tasin, {'asin': tasin, **{k: comp.get(tasin, {}).get(k) for k in ('title', 'price', 'rating', 'bought')}, 'rows': []})
             it['rows'].append({'campaign': camps[str(t['campaignId'])]['name'], 'campaign_id': str(t['campaignId']), 'target_id': str(t['targetId']),
                                'expr': 'erweitert' if asin_e['type'] == 'ASIN_EXPANDED_FROM' else 'genau', 'variant': ', '.join(sorted(variants[a] for a in ours)),
-                               'bid': round(float(bid), 2), 'action_id': aid, 'p': {k: summarize(rows, v) for k, v in since.items()}})
+                               'bid': round(float(bid), 2), 'action_id': aid, 'deliv': delivery(rows, since['14'][1]), 'p': {k: summarize(rows, v) for k, v in since.items()}})
             p['actions'].append({'id': aid, 'inline': True, 'type': 'target_bid', 'entity_id': str(t['targetId']), 'campaign_id': str(t['campaignId']),
                                  'label': f'ASIN {tasin}', 'campaign_name': camps[str(t['campaignId'])]['name'], 'old_value': round(float(bid), 2),
                                  'new_value': round(float(bid), 2), 'reason': 'Manuelle Gebotsanpassung aus der Produkt-Target-Tabelle', 'priority': 'niedrig'})
@@ -664,6 +748,7 @@ def main():
             for grp in per.values():
                 cids |= {x['campaign_id'] for x in grp if x['campaign_id']}
         cids |= auto_section(p, variants, all_camps, all_groups, all_pads, all_targets, by_tid, since, file_date)
+        cids |= category_section(p, variants, all_camps, all_groups, all_pads, all_targets, by_tid, since, file_date)
         cmap = {}
         for cid in sorted(cids):
             cc = all_camps.get(cid)
@@ -677,6 +762,7 @@ def main():
         p['campaign_meta'] = cmap
 
     gr4(data, conf, all_camps, all_groups, all_pads, all_targets, file_date)
+    fill_suggestions(c, tok, data, all_targets)
     fill_titles(data)
     json.dump(data, open(target_file, 'w'), ensure_ascii=False, indent=1)
     if idx:
