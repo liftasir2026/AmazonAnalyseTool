@@ -254,8 +254,8 @@ for p in data['products']:
             if g['serving'] and g['serving'] not in ('AD_STATUS_LIVE',) and not off:
                 off.append('Amazon: ' + g['serving'].replace('AD_STATUS_', '').replace('_', ' ').lower())
             m = sbperf.get(str(k['keywordId']), {})
-            if off and not num(m.get('cost')):
-                continue  # pausierte SB-Keywords ohne Kosten in der Woche nicht anzeigen
+            if off and off != ['Keyword pausiert'] and not num(m.get('cost')):
+                continue  # Kampagne/Anzeige aus und keine Kosten in der Woche → nicht anzeigen; nur Keyword pausiert → anzeigen
             cl, imp, cost, pur, sal = num(m.get('clicks')), num(m.get('impressions')), num(m.get('cost')), num(m.get('purchases')), num(m.get('sales'))
             tos = m.get('topOfSearchImpressionShare')
             aid = ''
