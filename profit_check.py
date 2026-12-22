@@ -100,6 +100,24 @@ def sb_today(day):
     return out, round(unassigned, 2)
 
 
+def usage_today(rows):
+    """Wie cron/usage_today.php (nur lesen): Stempel direkt nach einer Kampagnenänderung zählen nur, wenn es heute schon echten Verbrauch gab."""
+    import day_bids
+    now = datetime.datetime.now(__import__('zoneinfo').ZoneInfo('Europe/Berlin')); t0 = now.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+    s = day_bids.server_state('usage_seen.json') or {}
+    s = s if s.get('day') == now.date().isoformat() else {}
+    iso = lambda x: datetime.datetime.fromisoformat(str(x)[:19] + '+00:00').timestamp(); out = {}
+    for cid, (cost, ts, lu) in rows.items():
+        t = iso(ts) if ts else 0
+        if t < t0:
+            continue
+        u = lu / 1000 if isinstance(lu, (int, float)) else iso(lu) if lu else 0
+        if cid not in (s.get('seen') or {}) and ((s.get('stale') or {}).get(cid) == ts or (u and -30 <= t - u <= 90)):
+            continue
+        out[cid] = cost
+    return out
+
+
 def live_spend(conf):
     """Werbekosten heute in Echtzeit: Tagesbudget × Budget-Auslastung je aktiver Kampagne (SP + SB).
     SP-Kampagne → Artikel über die beworbenen ASINs (Mehrheit), SB → Artikel über data/sb_daily.json."""
@@ -128,9 +146,9 @@ def live_spend(conf):
                 return out
     asin_key = {a: p['key'] for p in conf['products'] for a in [p['asin']] + list(p.get('variant_asins') or [])}
     # auch pausierte Kampagnen (heute vor dem Pausieren ausgegeben); nur Auslastung mit Stand von heute zählt
-    today0 = datetime.datetime.now(__import__('zoneinfo').ZoneInfo('Europe/Berlin')).replace(hour=0, minute=0, second=0, microsecond=0).astimezone(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%S')
-    camps = lst('/sp/campaigns/list', 'application/vnd.spCampaign.v3+json', 'campaigns', {'stateFilter': {'include': ['ENABLED', 'PAUSED']}})
+    camps = lst('/sp/campaigns/list', 'application/vnd.spCampaign.v3+json', 'campaigns', {'stateFilter': {'include': ['ENABLED', 'PAUSED']}, 'includeExtendedDataFields': True, 'maxResults': 500})
     bud = {str(x['campaignId']): x['budget']['budget'] for x in camps}
+    lu = {str(x['campaignId']): (x.get('extendedData') or {}).get('lastUpdateDateTime') for x in camps}; rows, of = {}, {}
     votes = {}
     for a in lst('/sp/productAds/list', 'application/vnd.spProductAd.v3+json', 'productAds', {'stateFilter': {'include': ['ENABLED', 'PAUSED']}}):
         k = asin_key.get(a.get('asin'))
@@ -139,8 +157,6 @@ def live_spend(conf):
     res = {'sp': {}, 'sb': {}, 'unassigned': 0.0, 'as_of': None}
 
     def add(kind, k, cost, ts):
-        if not ts or ts[:19] < today0:
-            return
         if k:
             res[kind][k] = round(res[kind].get(k, 0) + cost, 2)
         else:
@@ -151,15 +167,18 @@ def live_spend(conf):
     for i in range(0, len(ids), 100):
         for x in call('/sp/campaigns/budget/usage', {'campaignIds': ids[i:i + 100]}, 'application/vnd.spcampaignbudgetusage.v1+json').get('success', []):
             cid = str(x['campaignId']); v = votes.get(cid) or {}
-            add('sp', max(v, key=v.get) if v else None, bud[cid] * x['budgetUsagePercent'] / 100, x.get('usageUpdatedTimestamp'))
+            rows[cid] = (bud[cid] * x['budgetUsagePercent'] / 100, x.get('usageUpdatedTimestamp'), lu.get(cid)); of[cid] = ('sp', max(v, key=v.get) if v else None)
     mp = json.load(open(os.path.join(HERE, 'data', 'sb_daily.json'))).get('campaigns', {})
-    sbc = lst('/sb/v4/campaigns/list', 'application/vnd.sbcampaignresource.v4+json', 'campaigns', {'stateFilter': {'include': ['ENABLED', 'PAUSED']}, 'maxResults': 100})
+    sbc = lst('/sb/v4/campaigns/list', 'application/vnd.sbcampaignresource.v4+json', 'campaigns', {'stateFilter': {'include': ['ENABLED', 'PAUSED']}, 'maxResults': 100, 'includeExtendedDataFields': True})
     sbud = {str(x['campaignId']): x['budget'] for x in sbc}
+    lu.update({str(x['campaignId']): (x.get('extendedData') or {}).get('lastUpdateDate') for x in sbc})
     sids = list(sbud)
     for i in range(0, len(sids), 100):
         for x in call('/sb/campaigns/budget/usage', {'campaignIds': sids[i:i + 100]}, 'application/vnd.sbcampaignbudgetusage.v1+json').get('success', []):
             cid = str(x['campaignId'])
-            add('sb', (mp.get(cid) or {}).get('key'), sbud[cid] * x['budgetUsagePercent'] / 100, x.get('usageUpdatedTimestamp'))
+            rows[cid] = (sbud[cid] * x['budgetUsagePercent'] / 100, x.get('usageUpdatedTimestamp'), lu.get(cid)); of[cid] = ('sb', (mp.get(cid) or {}).get('key'))
+    for cid, v in usage_today(rows).items():   # ohne alte, neu gestempelte Werte
+        add(*of[cid], v, rows[cid][1])
     return res
 
 

@@ -290,21 +290,20 @@ function ads_list(string $path, string $media, string $key, array $body): array 
     } while ($nt);
     return $out;
 }
+require_once __DIR__ . '/cron/usage_today.php';
 function live_spend(array $uc): array {
     $asinKey = [];
     foreach ($uc['products'] ?? [] as $k => $pc) foreach ($pc['asins'] as $v) $asinKey[$v[0]] = $k;
     // auch pausierte Kampagnen: was heute vor dem Pausieren ausgegeben wurde, zählt mit (nur Auslastung mit Stand von heute)
-    $today0 = (new DateTime('today', new DateTimeZone('Europe/Berlin')))->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d\TH:i:s');
-    $sp = ads_list('/sp/campaigns/list', 'application/vnd.spCampaign.v3+json', 'campaigns', ['stateFilter' => ['include' => ['ENABLED', 'PAUSED']]]);
-    $bud = []; foreach ($sp as $c) $bud[(string)$c['campaignId']] = (float)$c['budget']['budget'];
+    $sp = ads_list('/sp/campaigns/list', 'application/vnd.spCampaign.v3+json', 'campaigns', ['stateFilter' => ['include' => ['ENABLED', 'PAUSED']], 'includeExtendedDataFields' => true, 'maxResults' => 500]);
+    $bud = $lu = $rows = []; foreach ($sp as $c) { $id = (string)$c['campaignId']; $bud[$id] = (float)$c['budget']['budget']; $lu[$id] = $c['extendedData']['lastUpdateDateTime'] ?? null; }
     $votes = [];
     foreach (ads_list('/sp/productAds/list', 'application/vnd.spProductAd.v3+json', 'productAds', ['stateFilter' => ['include' => ['ENABLED', 'PAUSED']]]) as $a) {
         $k = $asinKey[$a['asin'] ?? ''] ?? null; if (!$k) continue;
         $votes[(string)$a['campaignId']][$k] = ($votes[(string)$a['campaignId']][$k] ?? 0) + 1;
     }
     $res = ['sp' => [], 'sb' => [], 'unassigned' => 0.0, 'as_of' => null];
-    $add = function (string $kind, ?string $k, float $cost, ?string $ts) use (&$res, $today0) {
-        if (!$ts || substr($ts, 0, 19) < $today0) return;  // Auslastung von einem früheren Tag
+    $add = function (string $kind, ?string $k, float $cost, ?string $ts) use (&$res) {
         if ($k) $res[$kind][$k] = round(($res[$kind][$k] ?? 0) + $cost, 2); else $res['unassigned'] = round($res['unassigned'] + $cost, 2);
         if ($ts && (!$res['as_of'] || $ts > $res['as_of'])) $res['as_of'] = $ts;
     };
@@ -312,16 +311,17 @@ function live_spend(array $uc): array {
         $r = ads_json('POST', '/sp/campaigns/budget/usage', ['campaignIds' => array_map('strval', $ids)], 'application/vnd.spcampaignbudgetusage.v1+json');
         foreach ($r['success'] ?? [] as $x) {
             $id = (string)$x['campaignId']; $v = $votes[$id] ?? [];
-            arsort($v); $add('sp', $v ? (string)array_key_first($v) : null, $bud[$id] * (float)$x['budgetUsagePercent'] / 100, $x['usageUpdatedTimestamp'] ?? null);
+            arsort($v); $rows[$id] = [$bud[$id] * (float)$x['budgetUsagePercent'] / 100, $x['usageUpdatedTimestamp'] ?? null, $lu[$id] ?? null]; $of[$id] = ['sp', $v ? (string)array_key_first($v) : null];
         }
     }
     $map = jread(__DIR__ . '/data/sb_daily.json')['campaigns'] ?? [];
-    $sb = ads_list('/sb/v4/campaigns/list', 'application/vnd.sbcampaignresource.v4+json', 'campaigns', ['stateFilter' => ['include' => ['ENABLED', 'PAUSED']], 'maxResults' => 100]);
-    $sbud = []; foreach ($sb as $c) $sbud[(string)$c['campaignId']] = (float)$c['budget'];
+    $sb = ads_list('/sb/v4/campaigns/list', 'application/vnd.sbcampaignresource.v4+json', 'campaigns', ['stateFilter' => ['include' => ['ENABLED', 'PAUSED']], 'maxResults' => 100, 'includeExtendedDataFields' => true]);
+    $sbud = []; foreach ($sb as $c) { $id = (string)$c['campaignId']; $sbud[$id] = (float)$c['budget']; $lu[$id] = $c['extendedData']['lastUpdateDate'] ?? null; }
     foreach (array_chunk(array_keys($sbud), 100) as $ids) {
         $r = ads_json('POST', '/sb/campaigns/budget/usage', ['campaignIds' => array_map('strval', $ids)], 'application/vnd.sbcampaignbudgetusage.v1+json');
-        foreach ($r['success'] ?? [] as $x) { $id = (string)$x['campaignId']; $add('sb', $map[$id]['key'] ?? null, $sbud[$id] * (float)$x['budgetUsagePercent'] / 100, $x['usageUpdatedTimestamp'] ?? null); }
+        foreach ($r['success'] ?? [] as $x) { $id = (string)$x['campaignId']; $rows[$id] = [$sbud[$id] * (float)$x['budgetUsagePercent'] / 100, $x['usageUpdatedTimestamp'] ?? null, $lu[$id] ?? null]; $of[$id] = ['sb', $map[$id]['key'] ?? null]; }
     }
+    foreach (usage_today(__DIR__, $rows) as $id => $v) $add($of[$id][0], $of[$id][1], $v, $rows[$id][1]);   // ohne alte, neu gestempelte Werte
     return $res;
 }
 /** Artikelwerte auf die Echtzeit-Werbekosten umstellen (Varianten behalten die Report-Werte). */

@@ -10,22 +10,30 @@ STATE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'state', 'night
 _c = None
 
 
-def _refresh():
-    """Aktuellen Stand vom Server holen: Während eines Laufs kann ein neues Zeitfenster begonnen haben."""
+def server_state(name):
+    """state/<name> frisch vom Server (Cloud: HTTPS, Mac: FTP); None, wenn nicht abrufbar."""
     try:
         if os.getenv('ANALYSE_SYNC_TOKEN'):
             import sync_down
-            b = sync_down.get('f=state/nightrule_state.json')
+            b = sync_down.get('f=state/' + name)
         else:
             import ftplib, io, deploy
             buf = io.BytesIO()
             with ftplib.FTP(deploy.FTP_HOST, timeout=30) as f:
                 f.login(deploy.FTP_USER, deploy.FTP_PASS); f.set_pasv(True)
-                f.retrbinary('RETR ' + deploy.REMOTE_DIR + '/state/nightrule_state.json', buf.write)
+                f.retrbinary('RETR ' + deploy.REMOTE_DIR + '/state/' + name, buf.write)
             b = buf.getvalue()
-        json.loads(b); open(STATE, 'wb').write(b)
+        d = json.loads(b); open(os.path.join(os.path.dirname(STATE), name), 'wb').write(b)
+        return d
     except Exception as e:
-        print(f'WARNUNG day_bids: Stand der Gebotssenkung nicht abrufbar ({type(e).__name__}) – angezeigte Gebote können gesenkt sein')
+        print(f'WARNUNG: state/{name} nicht abrufbar ({type(e).__name__})')
+        return None
+
+
+def _refresh():
+    """Während eines Laufs kann ein neues Zeitfenster begonnen haben, deshalb den Stand jedes Mal holen."""
+    if server_state('nightrule_state.json') is None:
+        print('WARNUNG day_bids: angezeigte Gebote können gesenkt sein')
 
 
 def _load():
