@@ -170,7 +170,12 @@ def auto_section(p, variants, all_camps, all_groups, all_pads, all_targets, by_t
         ours = all_pads.get(str(t['adGroupId']), set()) & set(variants)
         if ty and cc and gg and ours and cc['state'] == 'ENABLED':
             ent.append((cc['name'], AUTO_ORDER.index(ty), t, ty, cc, gg, ours))
-    ent.sort(key=lambda x: (x[0], x[1]))
+    # Seit 22.12.2026 je Match-Typ eine eigene Auto-Kampagne: pausierte Targets nur zeigen, wenn sie im Zeitraum noch
+    # ausgespielt wurden oder der Match-Typ sonst nirgends läuft. Aktive zuerst.
+    is_on = lambda x: x[2]['state'] == 'ENABLED' and x[5]['state'] == 'ENABLED'
+    running = {x[3] for x in ent if is_on(x)}
+    ent = [x for x in ent if is_on(x) or x[3] not in running or summarize(by_tid.get(str(x[2]['targetId']), []), since['14'])['impr']]
+    ent.sort(key=lambda x: (not is_on(x), x[1], x[0]))
     out = {k: [] for k in since}
     for n, (_, _, t, ty, cc, gg, ours) in enumerate(ent, 1):
         tid = str(t['targetId']); bid = t.get('bid') or gg.get('defaultBid'); aid = f"{file_date}-{p['key']}-au{n}"
