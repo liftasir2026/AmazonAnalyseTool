@@ -61,6 +61,25 @@ function log_write(string $id, array $entry): array {
     return $all[$id];
 }
 
+// ---------- Warum pausiert? (dauerhaft je Keyword k<ID>, Target t<ID>, Kampagne c<ID> – überlebt den Tageswechsel) ----------
+const PAUSE_REASONS = ['performance', 'ranking', 'other'];
+function pr_path(): string { return dirname(log_path()) . '/pause_reasons.json'; }
+function pr_read(): array { $p = pr_path(); return is_file($p) ? (json_decode((string)file_get_contents($p), true) ?: []) : []; }
+/** Grund aus der Anfrage; null = keiner mitgeschickt */
+function pr_input(array $in): ?array {
+    if (!isset($in['reasons'])) return null;
+    $r = array_values(array_intersect(PAUSE_REASONS, array_map('strval', (array)$in['reasons'])));
+    if (!$r) fail('Bitte mindestens einen Grund auswählen');
+    return ['reasons' => $r, 'note' => mb_substr(trim((string)($in['note'] ?? '')), 0, 300)];
+}
+/** Einträge setzen (Array) oder entfernen (null) */
+function pr_set(array $entries): void {
+    $fp = fopen(pr_path(), 'c+'); flock($fp, LOCK_EX);
+    $all = json_decode((string)stream_get_contents($fp), true) ?: [];
+    foreach ($entries as $k => $e) { if ($e === null) unset($all[$k]); else $all[$k] = $e + ['at' => $all[$k]['at'] ?? date('Y-m-d H:i')]; }
+    ftruncate($fp, 0); rewind($fp); fwrite($fp, json_encode((object)$all, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT)); fflush($fp); flock($fp, LOCK_UN); fclose($fp);
+}
+
 // ---------- Aktion aus der Tagesdatei laden ----------
 function find_action(string $id): array {
     if (!preg_match('/^(\d{4}-\d{2}-\d{2})-[a-z0-9-]+$/', $id, $m)) fail('Ungültige Aktions-ID');
@@ -445,7 +464,7 @@ function tests_save(array $in): array {
 
 // ---------- Routing ----------
 if ($_SERVER['REQUEST_METHOD'] === 'GET') {
-    if (($_GET['action'] ?? '') === 'state') out(['ok' => true, 'log' => log_read()]);
+    if (($_GET['action'] ?? '') === 'state') out(['ok' => true, 'log' => log_read(), 'reasons' => (object)pr_read()]);
     if (($_GET['action'] ?? '') === 'changes') out(['ok' => true, 'changes' => changes()]);
     if (($_GET['action'] ?? '') === 'nightrule') out(nr_view());
     if (($_GET['action'] ?? '') === 'placements') out(pl_view());
@@ -482,6 +501,11 @@ if ($op === 'pause_all' || $op === 'resume_all') {
     if ($left) $all[$key]['campaigns'] = $left; else unset($all[$key]);
     pa_write($all);
     out(['ok' => !$left, 'enabled' => count($ok), 'errors' => $err]);
+}
+if ($op === 'pause_reason') {   // Grund nachträglich ändern (nur vorhandene Einträge)
+    $k = (string)($in['key'] ?? ''); $e = pr_input($in);
+    if (!$e || !isset(pr_read()[$k])) fail('Kein Pausier-Grund zu diesem Eintrag');
+    pr_set([$k => $e]); out(['ok' => true, 'reasons' => (object)pr_read()]);
 }
 if ($op === 'tests_delete') {
     $all = array_values(array_filter(tests_read(), fn($x) => ($x['id'] ?? '') !== $id));
@@ -597,6 +621,7 @@ if ($op === 'toggle') {
     if (($a['type'] ?? '') !== 'campaign_name') fail('Nur für Kampagnen');
     $v = strtolower((string)($in['value'] ?? ''));
     if (!in_array($v, ['enabled', 'paused'], true)) fail('Status muss enabled oder paused sein');
+    $why = $v === 'paused' ? pr_input($in) : null;
     $cid = (string)$a['campaign_id'];
     $c = ads('POST', '/sp/campaigns/list', MEDIA['campaign'], ['campaignIdFilter' => ['include' => [$cid]]])['campaigns'][0] ?? null;
     if (!$c) fail('Kampagne bei Amazon nicht gefunden', 404);
@@ -628,6 +653,7 @@ if ($op === 'toggle') {
         $msg = $done ? implode(', ', $done) . ($v === 'enabled' ? ' eingeschaltet' : ' pausiert') : ($v === 'enabled' ? 'war schon aktiv' : 'war schon pausiert');
         $entry = log_write($id . '-st-' . $rid, ['status' => 'executed', 'value' => $v, 'previous' => $prevT, 'message' => $msg]);
         if ($v === 'enabled' && $prev === 'paused') log_write($id . '-st', ['status' => 'executed', 'value' => 'enabled', 'previous' => 'paused', 'message' => 'Kampagne eingeschaltet (mit ' . $what . ')']);
+        if ($v === 'enabled') pr_set([$rid => null, 'c' . $cid => null]); elseif ($why) pr_set([$rid => $why + ['at' => date('Y-m-d H:i')]]);
         out(['ok' => true, 'entry' => $entry]);
     }
     if ($v === 'enabled') {
@@ -650,6 +676,7 @@ if ($op === 'toggle') {
     }
     if ($prev !== $v) { $put('/sp/campaigns', MEDIA['campaign'], 'campaigns', ['campaignId' => $cid, 'state' => strtoupper($v)]); array_unshift($done, 'Kampagne'); }
     $msg = $done ? implode(', ', $done) . ($v === 'enabled' ? ' eingeschaltet' : ' pausiert') : ($v === 'enabled' ? 'war schon aktiv' : 'war schon pausiert');
+    if ($v === 'enabled') pr_set(['c' . $cid => null]); elseif ($why) pr_set(['c' . $cid => $why + ['at' => date('Y-m-d H:i')]]);
     out(['ok' => true, 'entry' => log_write($id . '-st', ['status' => 'executed', 'value' => $v, 'previous' => $prev, 'message' => $msg])]);
 }
 
@@ -669,6 +696,8 @@ if ($op === 'execute') {
     // Inline-Gebote: dasselbe Keyword kann in mehreren Zeilen stehen (eigene Aktionen) – Basis ist immer der aktuelle Wert bei Amazon
     if ($inline && $a['type'] !== 'campaign_name') { [$cur0] = ads_current($a); if ($cur0 !== null && $cur0 !== '') $a['old_value'] = $cur0; }
     $v = validate($a, $in['value'] ?? $a['new_value']);
+    $prk = ['keyword_state' => 'k', 'target_state' => 't', 'campaign_state' => 'c'][$a['type']] ?? null;
+    $why = $prk && $v === 'paused' ? pr_input($in) : null;
     if ($inline && same($v, $a['old_value'])) fail($a['type'] === 'campaign_name' ? 'Name unverändert' : 'Gebot unverändert');
     [$cur, $obj] = ads_current($a);
     if (!same($cur, $a['old_value'])) {
@@ -677,6 +706,7 @@ if ($op === 'execute') {
     }
     apply_value($a, $v, $obj);
     [$after] = ads_current($a);
+    if ($prk && ($why || $v === 'enabled')) pr_set([$prk . $a['entity_id'] => $why ? $why + ['at' => date('Y-m-d H:i')] : null]);
     out(['ok' => true, 'entry' => log_write($id, ['status' => 'executed', 'value' => $v, 'previous' => $cur, 'confirmed' => $after, 'message' => 'ausgeführt: ' . $cur . ' → ' . $after])]);
 }
 
@@ -687,6 +717,7 @@ if ($op === 'undo') {
     if (!same($cur, $log['value'])) fail('Wert wurde inzwischen anderweitig geändert (' . $cur . ') – keine Rücknahme', 409);
     apply_value($a, $log['previous'], $obj);
     [$after] = ads_current($a);
+    if ($log['previous'] === 'enabled' && ($prk = ['keyword_state' => 'k', 'target_state' => 't', 'campaign_state' => 'c'][$a['type']] ?? null)) pr_set([$prk . $a['entity_id'] => null]);
     out(['ok' => true, 'entry' => log_write($id, ['status' => 'undone', 'value' => $after, 'message' => 'zurückgenommen: ' . $cur . ' → ' . $after])]);
 }
 fail('Unbekannte Aktion');

@@ -219,6 +219,8 @@
   .adpos{display:inline-block;margin-left:4px;padding:0 3px;border-radius:3px;font-size:10px;font-weight:600;color:#7a5b00;background:#fff3c4;vertical-align:1px}
 .adpos.top{color:#1d6b2f;background:#dcf3e1}
 .noadtag{margin-left:6px;font-size:10.5px;padding:1px 7px;border-radius:9px;border:1px solid var(--muted,#888);background:rgba(128,128,128,.12);color:inherit;cursor:pointer;white-space:nowrap;font-weight:400}.noadtag:hover{background:rgba(128,128,128,.25)}
+.prtag{margin-left:6px;font-size:10.5px;padding:1px 7px;border-radius:9px;border:1px solid #7a8794;background:rgba(122,135,148,.14);color:inherit;cursor:pointer;white-space:nowrap}.prtag.pr-performance{border-color:#d9534f;background:rgba(217,83,79,.14);color:#d9534f}.prtag.pr-ranking{border-color:#3fa66a;background:rgba(63,166,106,.14);color:#3fa66a}
+.pr-ov{position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:1000;display:flex;align-items:center;justify-content:center;padding:16px}.pr-box{background:var(--panel);color:var(--text);border-radius:12px;padding:18px 20px;max-width:440px;width:100%;box-shadow:0 12px 40px rgba(0,0,0,.35)}.pr-box h3{margin:0 0 6px}.pr-box p{margin:0 0 12px;font-size:13px;overflow-wrap:anywhere}.pr-q{font-weight:600;margin-bottom:4px}.pr-box label{display:flex;gap:8px;align-items:center;padding:6px 0;cursor:pointer}.pr-note{width:100%;box-sizing:border-box;margin:8px 0 14px;padding:7px 9px;background:var(--input);color:var(--text);border:1px solid var(--inputb);border-radius:6px}.pr-btns{display:flex;justify-content:flex-end;gap:8px}.pr-btns .btn:disabled{opacity:.45;cursor:not-allowed}
 .badtag{margin-left:6px;font-size:10.5px;padding:1px 7px;border-radius:9px;border:1px solid #d9822b;background:rgba(217,130,43,.12);color:#d9822b;cursor:pointer;white-space:nowrap}.badtag:hover{background:rgba(217,130,43,.25)}
 .todaybox .td-note.td-share{opacity:1;display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;justify-content:space-between}.todaybox .td-btn.warn{background:#d9534f;color:#fff}.todaybox .td-btn.warn:hover{background:#c9302c}.paused-note{color:#d9822b;font-weight:600}
 </style>
@@ -273,7 +275,8 @@ let PAUSED = {};
 async function loadPaused() { try { const r = await (await fetch('api.php?action=pause_status&ts=' + Date.now())).json(); PAUSED = r.paused || {}; } catch (e) { PAUSED = {}; } }
 let KWF = {};
 async function loadKwFlags() { try { KWF = (await (await fetch('data/keyword_flags.json?ts=' + Date.now())).json()).flags || {}; } catch (e) { KWF = {}; } }
-async function loadLog() { await loadChanges(); await loadPaused(); await loadKwFlags(); try { const r = await (await fetch('api.php?action=state&ts=' + Date.now())).json(); LOG = r.log || {}; } catch (e) { LOG = {}; } }
+let PR = {};
+async function loadLog() { await loadChanges(); await loadPaused(); await loadKwFlags(); try { const r = await (await fetch('api.php?action=state&ts=' + Date.now())).json(); LOG = r.log || {}; PR = r.reasons || {}; } catch (e) { LOG = {}; PR = {}; } }
 function orgHtml(m) {
   if (m.organic_purchases == null) return '';
   const rk = m.organic_rank_avg != null ? ` · Ø Rang ${String(m.organic_rank_avg).replace('.', ',')}` : '';
@@ -326,15 +329,52 @@ function onoffBtn(p, cid, on0, reason0, kid, tid) {
   if (!m || /archiviert/.test(why || '')) return `<span class="onoff ${cls}" title="${esc(why || '')}">${txt}</span> `;
   return `<button class="onoff ${cls} tgl" title="${on ? 'Klicken: ' + obj + ' pausieren' : 'Klicken: ' + obj + ' einschalten' + (why ? ' (' + esc(why) + ')' : '')}" onclick="toggleCamp('${m.action_id}','${on ? 'paused' : 'enabled'}','${kid || ''}','${tid || ''}',this)">${txt}</button> `;
 }
+/* Warum pausiert? Abfrage beim Pausieren + Badge an der pausierten Zeile (state/pause_reasons.json) */
+const PR_LABELS = { performance: 'Schlechte Performance', ranking: 'Gutes Ranking', other: 'Sonstiges' };
+function reasonTag(p, cid, kid, tid) {
+  const k = kid && PR['k' + kid] ? 'k' + kid : tid && PR['t' + tid] ? 't' + tid : PR['c' + cid] ? 'c' + cid : ''; if (!k) return '';
+  const e = PR[k], only = e.reasons.length === 1 && e.reasons[0] === 'other' && e.note;
+  const txt = only ? (e.note.length > 40 ? e.note.slice(0, 38) + ' …' : e.note) : e.reasons.map(r => PR_LABELS[r] || r).join(' · ');
+  const tip = `Pausiert am ${dShort(e.at.slice(0, 10))} ${e.at.slice(11)}: ${e.reasons.map(r => PR_LABELS[r] || r).join(', ')}${e.note ? ' – ' + e.note : ''} (klicken zum Ändern)`;
+  return ` <button class="prtag pr-${e.reasons[0]}" title="${esc(tip)}" onclick="editReason('${k}')">⏸ ${esc(txt)}${e.note && !only ? ' ✎' : ''}</button>`;
+}
+function askReason(title, text, cur, okLabel) {
+  return new Promise(res => {
+    const el = document.createElement('div'); el.className = 'pr-ov';
+    el.innerHTML = `<form class="pr-box" role="dialog" aria-modal="true" aria-label="${esc(title)}"><h3>${esc(title)}</h3><p>${esc(text)}</p>
+      <div class="pr-q">Warum? <span class="muted">(mehrere möglich)</span></div>
+      ${Object.entries(PR_LABELS).map(([k, l]) => `<label><input type="checkbox" value="${k}"${cur && cur.reasons.includes(k) ? ' checked' : ''}> ${l}</label>`).join('')}
+      <input type="text" class="pr-note" maxlength="300" placeholder="Notiz (optional)" value="${esc(cur ? cur.note || '' : '')}">
+      <div class="pr-btns"><button type="button" class="btn" data-x>Abbrechen</button><button type="submit" class="btn ok">${esc(okLabel)}</button></div></form>`;
+    const ok = el.querySelector('[type=submit]'), sel = () => [...el.querySelectorAll('[type=checkbox]:checked')].map(x => x.value);
+    const upd = () => { ok.disabled = !sel().length; };
+    const end = v => { document.removeEventListener('keydown', key); el.remove(); res(v); };
+    const key = e => { if (e.key === 'Escape') end(null); };
+    el.addEventListener('change', upd); el.querySelector('[data-x]').onclick = () => end(null);
+    el.addEventListener('mousedown', e => { if (e.target === el) end(null); });
+    el.querySelector('form').onsubmit = e => { e.preventDefault(); if (sel().length) end({ reasons: sel(), note: el.querySelector('.pr-note').value.trim() }); };
+    document.addEventListener('keydown', key); document.body.appendChild(el); upd(); el.querySelector('[type=checkbox]').focus();
+  });
+}
+async function editReason(k) {
+  const w = await askReason('Grund ändern', 'Bei Amazon ändert sich dadurch nichts.', PR[k], 'Speichern'); if (!w) return;
+  try {
+    const r = await (await fetch('api.php', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'pause_reason', key: k, ...w }) })).json();
+    if (!r.ok) alert(r.error || 'Fehler');
+  } catch (e) { alert('Server nicht erreichbar'); }
+  await loadLog(); show(current);
+}
 async function toggleCamp(aid, v, kid, tid, btn) {
   const pa = DATA.products.find(x => x.key === current); const ac = (pa.actions || []).find(a => a.id === aid); const nm = ac ? ac.campaign_name : '';
   const obj = kid ? 'Keyword' : tid ? 'Target' : '';
   const q = obj ? (v === 'paused' ? `Nur dieses ${obj} in „${nm}“ bei Amazon pausieren?\n(Die Kampagne und ihre anderen Keywords/Targets laufen weiter.)` : `Dieses ${obj} in „${nm}“ bei Amazon einschalten?\n(Ist die Kampagne oder Anzeigengruppe pausiert, wird sie mit eingeschaltet.)`)
     : (v === 'paused' ? `Ganze Kampagne „${nm}“ jetzt bei Amazon pausieren?` : `Kampagne „${nm}“ jetzt bei Amazon einschalten?`);
-  if (!confirm(q)) return;
+  let why = {};
+  if (v === 'paused') { why = await askReason(obj ? obj + ' pausieren' : 'Kampagne pausieren', q.replace('\n', ' '), null, 'Pausieren'); if (!why) return; }
+  else if (!confirm(q)) return;
   btn.disabled = true; btn.textContent = '…';
   try {
-    const r = await (await fetch('api.php', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'toggle', id: aid, value: v, keyword_id: kid, target_id: tid }) })).json();
+    const r = await (await fetch('api.php', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'toggle', id: aid, value: v, keyword_id: kid, target_id: tid, ...why }) })).json();
     if (!r.ok) alert(r.error || 'Fehler');
   } catch (e) { alert('Server nicht erreichbar'); }
   await loadLog(); show(current);
@@ -376,7 +416,12 @@ async function act(op, id) {
   const inp = card.querySelector('[data-val]'); const body = { action: op, id };
   if (op === 'execute' && inp) body.value = inp.value;
   if (op === 'execute' && card.querySelector('[data-bid]')) { body.bid = card.querySelector('[data-bid]').value; body.budget = card.querySelector('[data-budget]').value; }
-  if (op === 'execute' && !confirm('Diese Änderung jetzt bei Amazon ausführen?')) { card.querySelectorAll('button').forEach(b => b.disabled = false); return; }
+  const pact = op === 'execute' && (DATA.products.flatMap(x => x.actions || []).find(a => a.id === id) || {});
+  if (pact && ['keyword_state', 'target_state', 'campaign_state'].includes(pact.type) && pact.new_value === 'paused') {
+    const w = await askReason('Pausieren', `${pact.label || ''} in „${pact.campaign_name || ''}“ jetzt bei Amazon pausieren?`, null, 'Pausieren');
+    if (!w) { card.querySelectorAll('button').forEach(b => b.disabled = false); return; }
+    Object.assign(body, w);
+  } else if (op === 'execute' && !confirm('Diese Änderung jetzt bei Amazon ausführen?')) { card.querySelectorAll('button').forEach(b => b.disabled = false); return; }
   if (op === 'undo' && !confirm('Diese Änderung bei Amazon zurücknehmen?')) { card.querySelectorAll('button').forEach(b => b.disabled = false); return; }
   try {
     const r = await (await fetch('api.php', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).json();
@@ -1267,7 +1312,7 @@ function render(p) {
         const [con, cwhy] = campState(p, c.campaign_id, c.on, c.off_reason, c.keyword_id, '');
         const pill = onoffBtn(p, c.campaign_id, c.on, c.off_reason, c.keyword_id, '');
         const cn = campHtml(p, c.campaign_id, c.campaign).replace(/^<(span|button) class="onoff[^>]*>[^<]*<\/(span|button)> /, '');
-        return `<tr class="${con === false ? 'isoff' : ''}" data-act="${c.action_id}"><td>${esc(c.variant)}</td><td>${pill}${cn}${con === false && cwhy ? `<div class="muted" style="font-size:11px">${esc(cwhy)}</div>` : ''}</td><td>${c.ad_type ? `<span class="pill" style="background:#ede7f6;color:#4527a0;font-size:10px;padding:1px 5px;border-radius:8px;margin-right:4px" title="Sponsored Brands${c.ad_type === 'SBV' ? ' Video' : ''} · nur Anzeige, Gebot hier nicht änderbar">${c.ad_type === 'SBV' ? 'SB-Video' : 'SB'}</span>` : ''}${esc(c.match)}${c.similar ? `<div class="muted" style="font-size:11px">als „${esc(c.keyword_text)}“</div>` : ''}</td>
+        return `<tr class="${con === false ? 'isoff' : ''}" data-act="${c.action_id}"><td>${esc(c.variant)}</td><td>${pill}${cn}${con === false ? reasonTag(p, c.campaign_id, c.keyword_id, '') : ''}${con === false && cwhy ? `<div class="muted" style="font-size:11px">${esc(cwhy)}</div>` : ''}</td><td>${c.ad_type ? `<span class="pill" style="background:#ede7f6;color:#4527a0;font-size:10px;padding:1px 5px;border-radius:8px;margin-right:4px" title="Sponsored Brands${c.ad_type === 'SBV' ? ' Video' : ''} · nur Anzeige, Gebot hier nicht änderbar">${c.ad_type === 'SBV' ? 'SB-Video' : 'SB'}</span>` : ''}${esc(c.match)}${c.similar ? `<div class="muted" style="font-size:11px">als „${esc(c.keyword_text)}“</div>` : ''}</td>
           <td class="num">${fmtInt(c.impr_7d)}</td><td class="num">${fmtInt(c.clicks_7d)}</td><td class="num">${fmtPct(c.ctr_7d)}</td><td class="num">${fmtEur(c.cpc_7d)}</td><td class="num">${fmtInt(c.orders_7d)}</td><td class="num">${fmtPct(cvrOf(c.orders_7d, c.clicks_7d))}</td><td class="num ${acosClass(c.acos_7d, be)}">${fmtPct(c.acos_7d)}</td>${tosCell(c)}
           ${bidCell(c.action_id, c.bid)}</tr>`;
       }).join('') + offToggle('kw:' + row.keyword, offCount(p, cs), 13) + '</table>' : '<span class="muted">Kein Keyword mit diesem Text (auch nicht in anderer Schreibweise) in einer Anzeigengruppe dieses Artikels.</span>'}</td></tr>`;
@@ -1291,7 +1336,7 @@ function render(p) {
           <td class="num">${fmtInt(t.impr)}</td><td class="num">${fmtInt(t.clicks)}</td><td class="num">${t.impr ? fmtPct(t.clicks / t.impr * 100) : '–'}</td><td class="num">${t.clicks ? fmtEur(t.cost / t.clicks) : '–'}</td><td class="num">${fmtEur(t.cost)}</td><td class="num">${fmtInt(t.orders)}</td><td class="num">${t.clicks ? fmtPct(t.orders / t.clicks * 100) : '–'}</td><td class="num ${acosClass(t.sales ? t.cost / t.sales * 100 : null, be)}">${t.sales ? fmtPct(t.cost / t.sales * 100) : (t.cost ? '∞' : '–')}</td></tr>`;
         h += `<tr class="camprow"><td colspan="9"><table class="ct${OFF_OPEN.has('pt:' + it.asin) ? ' showoff' : ''}"><tr><th>Variante</th><th>Kampagne</th><th>Art</th><th class="num">Impr.</th><th class="num">Klicks</th><th class="num">CTR</th><th class="num">Ø CPC</th><th class="num">Best.</th><th class="num" title="Conversion = Bestellungen ÷ Klicks">Conv.</th><th class="num">ACOS</th><th class="num">Gebot</th><th></th></tr>` + offSort(p, it.rows).map(c => {
           const x = c.p[PP];
-          return `<tr class="${isOff(p, c) ? 'isoff' : ''}" data-act="${c.action_id}"><td>${esc(c.variant)}</td><td>${campHtml(p, c.campaign_id, c.campaign, c.target_id)}</td><td>${esc(c.expr)}</td>
+          return `<tr class="${isOff(p, c) ? 'isoff' : ''}" data-act="${c.action_id}"><td>${esc(c.variant)}</td><td>${campHtml(p, c.campaign_id, c.campaign, c.target_id)}${isOff(p, c) ? reasonTag(p, c.campaign_id, '', c.target_id) : ''}</td><td>${esc(c.expr)}</td>
             <td class="num">${fmtInt(x.impr)}</td><td class="num">${fmtInt(x.clicks)}</td><td class="num">${fmtPct(x.ctr)}</td><td class="num">${fmtEur(x.cpc)}</td><td class="num">${fmtInt(x.orders)}</td><td class="num">${fmtPct(cvrOf(x.orders, x.clicks))}</td><td class="num ${acosClass(x.acos, be)}">${fmtPct(x.acos)}</td>
             ${bidCell(c.action_id, c.bid)}</tr>`;
         }).join('') + offToggle('pt:' + it.asin, offCount(p, it.rows), 12) + '</table></td></tr>';
@@ -1320,7 +1365,7 @@ function render(p) {
       const [ton, twhy] = campState(p, t.campaign_id, t.on, t.off_reason, t.kind === 'keyword' ? t.entity_id : '', t.kind && t.kind !== 'keyword' ? t.entity_id : ''); const off = ton === false; t = Object.assign({}, t, { off_reason: twhy });
       const st = onoffBtn(p, t.campaign_id, t.on, t.off_reason, t.kind === 'keyword' ? t.entity_id : '', t.kind && t.kind !== 'keyword' ? t.entity_id : '');
       const camp = t.campaign_id && (p.campaign_meta || {})[t.campaign_id] ? campHtml(p, t.campaign_id, t.campaign).replace(/^<(span|button) class="onoff[^>]*>[^<]*<\/(span|button)> /, '') : esc(t.campaign || '');
-      return `<tr class="${off ? 'isoff' : ''}" ${t.action_id ? `data-act="${t.action_id}"` : ''}><td class="wrap">${st}${tWhat(t)}${badTag(p, t.entity_id)}${t.live_since ? `<div class="muted" style="font-size:11px">${t.live_since < '2001' ? 'schon vor dem 16.12. aktiv' : 'aktiv seit ' + dShort(t.live_since)}</div>` : ''}<div style="font-size:11px;margin-top:1px">beworben: <b>${esc(p.name)}${t.variant ? ' ' + esc(t.variant) : ''}</b></div><div class="muted" style="font-size:11px">${camp}${off && t.off_reason ? ' · ' + esc(t.off_reason) : ''}</div></td>
+      return `<tr class="${off ? 'isoff' : ''}" ${t.action_id ? `data-act="${t.action_id}"` : ''}><td class="wrap">${st}${tWhat(t)}${badTag(p, t.entity_id)}${off ? reasonTag(p, t.campaign_id, t.kind === 'keyword' ? t.entity_id : '', t.kind && t.kind !== 'keyword' ? t.entity_id : '') : ''}${t.live_since ? `<div class="muted" style="font-size:11px">${t.live_since < '2001' ? 'schon vor dem 16.12. aktiv' : 'aktiv seit ' + dShort(t.live_since)}</div>` : ''}<div style="font-size:11px;margin-top:1px">beworben: <b>${esc(p.name)}${t.variant ? ' ' + esc(t.variant) : ''}</b></div><div class="muted" style="font-size:11px">${camp}${off && t.off_reason ? ' · ' + esc(t.off_reason) : ''}</div></td>
         <td class="num">${fmtInt(t.impr)}</td><td class="num">${fmtInt(t.clicks)}</td><td class="num">${fmtPct(t.ctr)}</td><td class="num">${fmtEur(t.cpc)}</td><td class="num">${fmtEur(t.spend)}</td><td class="num">${fmtInt(t.orders)}</td><td class="num ${acosClass(t.acos, be)}">${t.acos == null && t.spend ? '∞' : fmtPct(t.acos)}</td><td class="num">${fmtPct(t.cvr)}</td>
         ${t.action_id ? bidCell(t.action_id, t.bid) : `<td class="num">${fmtEur(t.bid)}</td><td></td>`}</tr>`;
     }).join('') || '<tr><td colspan="11" class="muted">Keine Einträge.</td></tr>') +
