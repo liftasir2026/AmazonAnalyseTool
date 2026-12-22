@@ -45,7 +45,7 @@ function hour_snap(string $base): array {
         $r = api('POST', '/sb/campaigns/budget/usage', ['campaignIds' => array_map('strval', $ids)], 'application/vnd.sbcampaignbudgetusage.v1+json');
         foreach ($r['success'] ?? [] as $x) $add($map[(string)$x['campaignId']]['key'] ?? null, $sb[(string)$x['campaignId']], $x);
     }
-    foreach (usage_today($base, $rows) as $id => $v) $sum[$of[$id]] = ($sum[$of[$id]] ?? 0) + $v;   // ohne alte, neu gestempelte Werte
+    foreach (usage_today($base, $rows, null, false) as $id => $v) $sum[$of[$id]] = ($sum[$of[$id]] ?? 0) + $v;   // ohne alte, neu gestempelte Werte
     $d['days'][$day][$h] = array_map(fn($v) => round($v, 2), $sum) ?: ['_' => 0];
     ksort($d['days']); $d['days'] = array_slice($d['days'], -180, null, true);
     $tmp = $file . '.tmp'; file_put_contents($tmp, json_encode($d, JSON_UNESCAPED_UNICODE)); rename($tmp, $file);

@@ -548,7 +548,7 @@ async function loadDay(day) {
   if (!HIST) { try { HIST = await (await fetch('data/history.json?ts=' + Date.now())).json(); } catch (e) { HIST = { products: {} }; } }
   try { TODAY = await (await fetch('data/today.json?ts=' + Date.now())).json(); } catch (e) { TODAY = null; }
   try { LIVE = await (await fetch('profit_live.php?action=status&ts=' + Date.now())).json(); } catch (e) { LIVE = null; }
-  liveLoop();
+  liveLoop(); reportLoop();
   try { DATA = await (await fetch(f + '?ts=' + Date.now())).json(); }
   catch (e) { document.getElementById('panel').innerHTML = '<div class="empty">Noch keine Daten vorhanden.</div>'; return; }
   const tabs = document.getElementById('tabs');
@@ -1357,6 +1357,17 @@ function liveLoop() {
     liveLoop();
   }, 30000);
 }
+/* Neuer Kostenbericht von Amazon da (state/ads_report.json)? Dann rechnet die Seite von selbst neu: beim Öffnen und alle 5 Min. */
+let REP_T = null;
+async function reportLoop(first = true) {
+  clearTimeout(REP_T);
+  if (!first && !liveRunning() && !document.hidden) { try { LIVE = await (await fetch('profit_live.php?action=status&ts=' + Date.now())).json(); } catch (e) { } }
+  const T = todaySrc(), at = LIVE && LIVE.report_at;
+  if (DAY === 'latest' && T && at && !liveRunning() && at > (T.ads_report_at || genKey(T.generated))) {
+    try { const r = await liveCall('ads'); if (!r.busy) LIVE = r; redrawToday(); liveLoop(); } catch (e) { redrawToday('Kostenbericht nicht übernommen: ' + e.message); }
+  } else if (!first) redrawToday();
+  clearTimeout(REP_T); REP_T = setTimeout(() => reportLoop(false), 300000);
+}
 function todayHtml(p, msg) {
   if (DAY !== 'latest') return '';
   const T = todaySrc(), q = T ? T.products[p.key] : null, run = liveRunning(), live = T && T.sales_source === 'Amazon-Bestellungen';
@@ -1380,7 +1391,7 @@ function todayHtml(p, msg) {
   if (!q) return `<div class="todaybox" id="todayBox"><div class="td-h"><span class="td-t">Heute <span class="muted2">· noch kein Profit-Check für heute</span></span>${btn}</div>${note}${adShareHtml(p, null)}${tot}</div>`;
   const wk = q.week, gP = GOAL.profit7, gS = GOAL.sales, adsOpen = q.ads_amazon == null && !(q.ads_sellerboard != null && !live);
   const src = live
-    ? `Button-Lauf: Umsatz aus Amazon-Bestellungen (${fmtInt(T.orders)} Best.), Kosten hochgerechnet mit Sellerboard-Sätzen ${esc(T.unit_costs_from || '')}, Werbekosten ${(T.ads_source || '').startsWith('Amazon Ads API') ? 'direkt aus Amazon Ads' + ((T.ads_source || '').includes('SB') ? ' (Sponsored Products + Brands/Video)' : ' (nur Sponsored Products)') : run ? 'kommen noch (Amazon-Report läuft, meist 20–40 Min.)' : 'fehlen'}`
+    ? `Button-Lauf: Umsatz aus Amazon-Bestellungen (${fmtInt(T.orders)} Best.), Kosten hochgerechnet mit Sellerboard-Sätzen ${esc(T.unit_costs_from || '')}, Werbekosten ${T.ads_report_at ? `aus Amazons Kostenbericht von ${esc(T.ads_report_from || '')} Uhr plus neuere Klicks` : (T.ads_source || '').startsWith('Amazon Budget') ? 'als Zwischenstand, können etwas zu niedrig sein (Kostenbericht folgt)' : (T.ads_source || '').startsWith('Amazon Ads API') ? 'direkt aus Amazon Ads' + ((T.ads_source || '').includes('SB') ? ' (Sponsored Products + Brands/Video)' : ' (nur Sponsored Products)') : run ? 'kommen noch (Amazon-Report läuft, meist 20–40 Min.)' : 'fehlen'}`
     : `Profit-Check, Werbekosten ${(T.ads_source || '').startsWith('Amazon Ads API') ? 'direkt aus Amazon Ads' + ((T.ads_source || '').includes('SB') ? ' (Sponsored Products + Brands/Video)' : ' (nur Sponsored Products)') : (T.ads_error ? 'aus Sellerboard (Amazon-Abruf fehlgeschlagen)' : 'aus Sellerboard')}`;
   const adTxt = q.ads_amazon != null ? `${fmtEur(-q.ads_amazon)} <span class="muted2"${q.ads_sellerboard != null ? ` title="${q.ads_sb != null ? 'SP ' + fmtEur(-q.ads_sp) + ' + SB/Video ' + fmtEur(-q.ads_sb) + ' · ' : ''}Sellerboard meldet bisher ${fmtEur(-q.ads_sellerboard)}"` : ''}>(Amazon)</span>`
     : adsOpen ? `<span class="muted2" style="font-size:14px">${run ? 'läuft …' : 'fehlt'}</span>` : `${fmtEur(-q.ads_sellerboard)} <span class="muted2">(Sellerboard)</span>`;

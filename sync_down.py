@@ -41,7 +41,7 @@ def main():
         if b is not None:
             open(os.path.join(HERE, 'data', n), 'wb').write(b)
     got = len(names)
-    for n in ('actions_log.json', 'nightrule_log.json', 'nightrule_state.json', 'hour_spend.json', 'usage_seen.json'):
+    for n in ('actions_log.json', 'nightrule_log.json', 'nightrule_state.json', 'hour_spend.json', 'usage_seen.json', 'ads_report.json'):
         b = get('f=state/' + n)
         if b is not None:
             open(os.path.join(HERE, 'state', n), 'wb').write(b); got += 1

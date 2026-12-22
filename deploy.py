@@ -140,7 +140,7 @@ def main():
             # Nachtregel (Ersatz für Scale-Insights-Dayparting), vom All-Inkl-Cronjob aufgerufen
             ensure_dir(ftp, REMOTE_DIR + '/cron')
             # nightrule_config.json NICHT hochladen: wird auf dem Server im Tool gepflegt (Knopf „Nachtregel“) – sonst überschrieben
-            for name in ('.htaccess', 'nightrule.php', 'hour_snap.php', 'usage_today.php'):
+            for name in ('.htaccess', 'nightrule.php', 'hour_snap.php', 'usage_today.php', 'ads_report.php'):
                 put(ftp, os.path.join(HERE, 'cron', name), REMOTE_DIR + '/cron/' + name)
             # HTTPS-Datenabgleich für die Cloud-Analyse
             ensure_dir(ftp, REMOTE_DIR + '/sync')

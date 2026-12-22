@@ -11,6 +11,7 @@
  * Werbekosten: Amazon Ads Report spAdvertisedProduct für heute (dauert bei Amazon oft 20–40 Min.).
  * USt, Rabatte, Provision, FBA-Gebühr, Wareneinsatz: Sätze aus Sellerboard 14 T. (data/unit_costs.json, Tageslauf).
  * Der Gewinn ist damit eine Hochrechnung; der 14-Uhr-Lauf mit Sellerboard bleibt die genaue Zahl.
+ * POST profit_live.php {action:"ads"}   → neu rechnen, weil ein neuer Kostenbericht da ist (state/ads_report.json, cron/ads_report.php); ruft die Seite selbst auf
  * Ändert nichts bei Amazon. Zugriff: liegt unter /tools/ und damit hinter dem Tools-Login.
  */
 declare(strict_types=1);
@@ -378,7 +379,9 @@ function step(array $st, bool $fresh): array {
         $live = live_spend($uc);
         $st['products'] = apply_live($st['products'], $live);
         $st['sb_unassigned'] = $live['unassigned'];
-        $st['ads_source'] = 'Amazon Budget-Auslastung (Echtzeit, SP + SB)';
+        $rep = jread(__DIR__ . '/state/ads_report.json'); $rep = ($rep['day'] ?? '') === $day && isset($rep['sp']) ? $rep : [];
+        $st['ads_report_at'] = $rep['at'] ?? null; $st['ads_report_from'] = $rep['from']['sp'] ?? null;
+        $st['ads_source'] = $rep ? 'Amazon Ads API (SP + SB)' : 'Amazon Budget-Auslastung (Echtzeit, SP + SB)';
         $st['ads_as_of'] = $live['as_of'] ? (new DateTime($live['as_of']))->setTimezone(new DateTimeZone('Europe/Berlin'))->format('H:i') : null;
     } catch (Throwable $e) { $errs[] = 'Echtzeit-Werbekosten: ' . $e->getMessage(); $st['errors'] = $errs; }
     // Fertig, sobald die Bestellungen da sind – auf die langsamen Werbe-Reports (nur Klicks/Werbeumsatz) nicht mehr warten
@@ -393,7 +396,10 @@ $in = $method === 'POST' ? (json_decode((string)file_get_contents('php://input')
 $action = (string)($in['action'] ?? 'status');
 $sp = state_dir() . '/profit_live.json';
 
-if ($action === 'status') { $st = jread($sp); out($st ? public_view($st) : ['ok' => true, 'status' => 'none']); }
+if ($action === 'status') {
+    $st = jread($sp); $rep = jread(state_dir() . '/ads_report.json');
+    out(($st ? public_view($st) : ['ok' => true, 'status' => 'none']) + ['report_at' => ($rep['day'] ?? '') === date('Y-m-d') && isset($rep['sp']) ? ($rep['at'] ?? null) : null]);
+}
 if ($method !== 'POST') fail('POST erwartet', 405);
 
 $lock = fopen(state_dir() . '/profit_live.lock', 'c');
@@ -410,7 +416,11 @@ try {
         catch (Throwable $e) { $st['sb_error'] = $e->getMessage(); }
         out(public_view(step($st, true)));
     }
-    if ($action === 'start' || $action === 'poll') {
+    if ($action === 'ads' && !$running) {
+        if (($st['date'] ?? '') !== date('Y-m-d')) $st = ['started' => date('d.m.Y H:i'), 'started_ts' => time(), 'ads_raw' => null, 'ads_error' => null, 'report_id' => null];
+        out(public_view(step($st, true)));
+    }
+    if ($action === 'start' || $action === 'poll' || $action === 'ads') {
         if (!$st) out(['ok' => true, 'status' => 'none']);
         if (($st['status'] ?? '') !== 'running') out(public_view($st));
         out(public_view(step($st, false)));

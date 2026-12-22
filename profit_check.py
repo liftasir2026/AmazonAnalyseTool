@@ -115,6 +115,11 @@ def usage_today(rows):
         if cid not in (s.get('seen') or {}) and ((s.get('stale') or {}).get(cid) == ts or (u and -30 <= t - u <= 90)):
             continue
         out[cid] = cost
+    rep = day_bids.server_state('ads_report.json') or {}   # Amazons Kostenbericht als Untergrenze (cron/ads_report.php)
+    if rep.get('day') == now.date().isoformat():
+        for cid, c in {**(rep.get('sb') or {}), **(rep.get('sp') or {})}.items():
+            if cid in rows:
+                out[cid] = max(c, out.get(cid, 0), rows[cid][0] if (rows[cid][1] or '') and iso(rows[cid][1]) >= t0 else 0)
     return out
 
 

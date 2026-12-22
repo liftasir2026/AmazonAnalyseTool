@@ -435,4 +435,9 @@ if ($CLI ? isset($OPT['snap']) : (int)date('i') >= 45) {
     try { require_once __DIR__ . '/hour_snap.php'; $report['messung'] = hour_snap(dirname(__DIR__)); }
     catch (Throwable $e) { $report['messung'] = ['error' => $e->getMessage()]; }
 }
+// Amazons Kostenbericht von heute abholen bzw. anfordern (nur lesen)
+if (!$CLI || isset($OPT['snap'])) {
+    try { require_once __DIR__ . '/ads_report.php'; $report['kostenbericht'] = ads_report_tick(dirname(__DIR__)); }
+    catch (Throwable $e) { $report['kostenbericht'] = ['error' => $e->getMessage()]; }
+}
 done($report);
