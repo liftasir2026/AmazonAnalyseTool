@@ -416,6 +416,10 @@ if (is_file($PA_FILE) && !isset($OPT['dry'])) {
                 foreach ($r['campaigns']['success'] ?? [] as $x) $okIds[] = (string)($x['campaignId'] ?? '');
                 foreach ($r['campaigns']['error'] ?? [] as $x) $errs[] = ($ch[$x['index']]['name'] ?? '?') . ': ' . json_encode($x['errors'] ?? $x, JSON_UNESCAPED_UNICODE);
             }
+            $sd = array_values(array_filter($e['campaigns'] ?? [], fn($c) => $c['type'] === 'sd'));   // Sponsored Display (Komplett-Pause)
+            foreach ($sd ? api('PUT', '/sd/campaigns', array_map(fn($c) => ['campaignId' => (int)$c['id'], 'state' => 'enabled'], $sd), 'application/json') : [] as $x) {
+                if (($x['code'] ?? '') === 'SUCCESS') $okIds[] = (string)$x['campaignId']; else $errs[] = 'SD: ' . json_encode($x, JSON_UNESCAPED_UNICODE);
+            }
         } catch (Throwable $ex) { $errs[] = $ex->getMessage(); }
         $left = array_values(array_filter($e['campaigns'] ?? [], fn($c) => !in_array($c['id'], $okIds, true)));
         if ($left) { $pa[$pk]['campaigns'] = $left; $pa[$pk]['resume_errors'] = array_slice($errs, 0, 5); } else unset($pa[$pk]);
