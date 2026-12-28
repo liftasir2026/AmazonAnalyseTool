@@ -49,6 +49,46 @@ def put(ftp, local, remote):
     print('FTP Upload →', remote)
 
 
+def verweise(v, out):
+    """Alle action_id, auf die eine Tabelle verweist (ohne die Aktionen selbst)."""
+    if isinstance(v, dict):
+        if v.get('action_id'):
+            out.add(str(v['action_id']))
+        for k, x in v.items():
+            if k != 'actions':
+                verweise(x, out)
+    elif isinstance(v, list):
+        for x in v:
+            verweise(x, out)
+    return out
+
+
+def heal_auto(d):
+    """Fehlende Gebots-Aktionen der Auto-Kampagnen aus ihren Zeilen neu anlegen. 28.12.2026: Beim Aufräumen eigener
+    Empfehlungen („…-a1“) waren auch die „…-au<Target-ID>“ verschwunden, Gebote ließen sich nicht mehr speichern."""
+    n = 0
+    for p in d['products']:
+        acts = p.setdefault('actions', []); ids = {a.get('id') for a in acts}
+        for rows in (p.get('auto_targets') or {}).values():
+            for x in rows:
+                if x.get('action_id') and x['action_id'] not in ids:
+                    ids.add(x['action_id']); n += 1
+                    acts.append({'id': x['action_id'], 'inline': True, 'type': 'target_bid', 'entity_id': x['entity_id'], 'campaign_id': x['campaign_id'],
+                                 'label': x['name'], 'campaign_name': x['campaign'], 'old_value': x['bid'], 'new_value': x['bid'],
+                                 'reason': 'Manuelle Gebotsanpassung aus den Auto-Kampagnen', 'priority': 'niedrig'})
+    return n
+
+
+def heal_files(today):
+    for name in ('latest.json', f'{today}.json'):
+        f = os.path.join(HERE, 'data', name)
+        if os.path.exists(f):
+            d = json.load(open(f)); n = heal_auto(d)
+            if n:
+                json.dump(d, open(f, 'w'), ensure_ascii=False)
+                print(f'{name}: {n} fehlende Aktionen der Auto-Kampagnen neu angelegt')
+
+
 def check_fresh():
     """Tageslauf-Sperre: Targets und Keywords müssen von heute sein (22.12.2026: frische Werte waren mit denen vom Vortag überschrieben)."""
     load = lambda f: json.load(open(os.path.join(HERE, 'data', f)))
@@ -74,6 +114,10 @@ def check_fresh():
         tot = [a for a in p.get('actions') or [] if not str(a.get('id', '')).startswith(day) and str(a.get('entity_id')) != frueher(str(a.get('id', '')))]
         if tot:
             bad.append(f"{p['key']}: {len(tot)} Aktionen mit alter Nummer, die ihr Ziel nicht finden (z. B. {tot[0].get('id')})")
+        ids = {str(a.get('id')) for a in p.get('actions') or []}
+        weg = sorted(x for x in verweise(p, set()) if x.startswith(day) and x not in ids)
+        if weg:
+            bad.append(f"{p['key']}: {len(weg)} Zeilen ohne ihre Aktion, Gebot und Schalter gehen dort nicht (z. B. {weg[0]}) – enrich_keywords.py/targets_enrich.py/sb_organic_enrich.py neu laufen lassen und Aktionen nicht löschen")
         to = ((p.get('product_targets') or {}).get('period') or {}).get('to')
         if to != want:
             bad.append(f"{p['key']}: Produkt-Targets bis {to} statt {want}")
@@ -114,10 +158,12 @@ def https_put(name):
 def main():
     only_data = '--data' in sys.argv
     today = datetime.date.today().isoformat()
+    if only_data:
+        heal_files(today)
     if only_data and '--force' not in sys.argv:
         bad = check_fresh()
         if bad:
-            sys.exit('NICHT HOCHGELADEN – Daten vom Vortag in latest.json (siehe CLOUD_RUN.md, „ALLE DREI, BEVOR“):\n  ' + '\n  '.join(bad))
+            sys.exit('NICHT HOCHGELADEN – latest.json ist nicht vollständig von heute (siehe CLOUD_RUN.md, „ALLE DREI, BEVOR“):\n  ' + '\n  '.join(bad))
     if not FTP_HOST:
         if not os.getenv('ANALYSE_SYNC_TOKEN'):
             sys.exit('Weder FTP-Zugangsdaten noch ANALYSE_SYNC_TOKEN vorhanden.')
