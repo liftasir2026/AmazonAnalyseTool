@@ -49,17 +49,43 @@ def fetch_week(tok, start, end, asins):
 
 
 def slim(rep):
-    """Nur die nötigen Zahlen je ASIN und Suchbegriff: [Suchvolumen, Markt-Klicks, Markt-Käufe, ASIN-Klicks, ASIN-Käufe]."""
+    """Nur die nötigen Zahlen je ASIN und Suchbegriff: [Suchvolumen, Markt-Klicks, Markt-Käufe, ASIN-Klicks, ASIN-Käufe,
+    Markt-Impressionen, ASIN-Impressionen, Markt-Warenkörbe, ASIN-Warenkörbe] (die letzten vier seit 28.12.2026)."""
     out = {}
     for e in rep.get('dataByAsin', []):
         q = (e.get('searchQueryData') or {}).get('searchQuery', '').strip().lower()
         if not q:
             continue
         cd, pd = e.get('clickData') or {}, e.get('purchaseData') or {}
+        im, ca = e.get('impressionData') or {}, e.get('cartAddData') or {}
         out.setdefault(e.get('asin'), {})[q] = [(e.get('searchQueryData') or {}).get('searchQueryVolume') or 0,
                                                cd.get('totalClickCount') or 0, pd.get('totalPurchaseCount') or 0,
-                                               cd.get('asinClickCount') or 0, pd.get('asinPurchaseCount') or 0]
+                                               cd.get('asinClickCount') or 0, pd.get('asinPurchaseCount') or 0,
+                                               im.get('totalQueryImpressionCount') or 0, im.get('asinImpressionCount') or 0,
+                                               ca.get('totalCartAddCount') or 0, ca.get('asinCartAddCount') or 0]
     return out
+
+
+def dashboard(cache, prods):
+    """data/sqp.json für den Untertab „SQP“: je Artikel, Größe und Woche die Zahlen je Suchbegriff.
+    m = Markt [Suchvolumen, Impressionen, Klicks, Warenkörbe, Käufe], v = je Größe [Impressionen, Klicks, Warenkörbe, Käufe]."""
+    full = cache['weeks']   # ältere Wochen haben nur 5 Werte: Impressionen und Warenkörbe bleiben dann leer (null)
+    out = {'updated': datetime.datetime.now().strftime('%d.%m.%Y %H:%M'), 'weeks': [[k, full[k]['end']] for k in sorted(full)], 'products': {}}
+    for p in prods:
+        labels = list(zip([p['asin']] + list(p.get('variant_asins') or []), [p.get('label') or ('2er' if p['key'] == 'kamin2er' else '1er')] + list(p.get('variant_labels') or [])))
+        wk = {}
+        for k in sorted(full):
+            rows = {}
+            for a, lab in labels:
+                for q, r9 in (full[k]['asins'].get(a) or {}).items():
+                    vol, mc, mp, ac, ap, mi, ai, mb, ab = (list(r9) + [None] * 4)[:9]
+                    r = rows.setdefault(q, {'m': [0] * 5, 'v': {}})
+                    r['m'] = [None if y is None else max(x or 0, y) for x, y in zip(r['m'], (vol, mi, mc, mb, mp))]   # Markt ist für alle Größen gleich
+                    r['v'][lab] = [ai, ac, ab, ap]
+            wk[k] = rows
+        out['products'][p['key']] = {'labels': [l for _, l in labels], 'keywords': [x.lower() for x in p.get('keywords') or []], 'weeks': wk}
+    json.dump(out, open(os.path.join(HERE, 'data', 'sqp.json'), 'w'), ensure_ascii=False, separators=(',', ':'))
+    print(f"data/sqp.json: {len(full)} Wochen")
 
 
 def main():
@@ -92,6 +118,7 @@ def main():
     for k in sorted(cache['weeks'])[:-12]:
         del cache['weeks'][k]
     json.dump(cache, open(CACHE, 'w'))
+    dashboard(cache, prods)
 
     res = {}
     for p in prods:
@@ -101,7 +128,7 @@ def main():
             wk = cache['weeks'][k]['asins']
             market = {}  # Marktwerte je Woche nur einmal (für alle ASINs gleich)
             for a, lab in labels.items():
-                for q, (vol, mc, mp, ac, ap) in (wk.get(a) or {}).items():
+                for q, (vol, mc, mp, ac, ap, *_) in (wk.get(a) or {}).items():
                     m = market.setdefault(q, [0, 0, 0])
                     market[q] = [max(m[0], vol), max(m[1], mc), max(m[2], mp)]
                     g = agg.setdefault(q, {'searches': 0, 'clicks': 0, 'purchases': 0, 'our_clicks': 0, 'our_purchases': 0, 'by_variant': {}})

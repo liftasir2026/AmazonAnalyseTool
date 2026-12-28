@@ -55,6 +55,15 @@
     nav.subtabs button.active { background: #f90; border-color: #f90; color: #1a1208; font-weight: 700; }
     nav.subtabs button .n { margin-left: 6px; font-size: 11px; font-weight: 700; padding: 0 6px; border-radius: 9px; background: rgba(217,130,43,.25); }
     nav.subtabs button.active .n { background: rgba(0,0,0,.18); }
+    .sq-f { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin: 0 0 14px; font-size: 13px; }
+    .sq-f label { min-width: 0; max-width: 100%; }
+    .sq-f select { font: inherit; padding: 6px 8px; border: 1px solid var(--inputb); border-radius: 8px; background: var(--input); color: var(--text); max-width: min(420px, 74vw); }
+    .sq-k { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 14px; }
+    .sq-k > div { background: var(--panel2); border: 1px solid var(--border); border-radius: 10px; padding: 11px 13px; font-size: 12px; }
+    .sq-k .l { color: var(--muted); } .sq-k .v { font-size: 22px; font-weight: 700; margin: 2px 0; } .sq-k .m { border-top: 1px solid var(--border); margin-top: 7px; padding-top: 6px; display: flex; justify-content: space-between; color: var(--muted); } .sq-k .m b { color: var(--text); }
+    .sq-c { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; margin-bottom: 8px; }
+    .sq-c > div { background: var(--panel2); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; min-width: 0; } .sq-c h3 { margin: 0 0 4px; font-size: 13px; } .sq-c svg { width: 100%; height: auto; display: block; }
+    .sq-c .hit:hover { fill: rgba(128,128,128,.14); } .sq-c .legend { margin-top: 2px; }
     .pane[hidden] { display: none; } .pane > h2:first-child { margin-top: 0; }
     .panel { background: var(--panel); border-radius: 0 12px 12px 12px; padding: 22px 24px; box-shadow: var(--shadow); }
     .empty { padding: 40px; text-align: center; color: var(--muted); }
@@ -978,7 +987,7 @@ async function renderBR() {
 // Untertabs: „Sonstiges“ bündelt alles, was kein Artikel ist; jeder Artikel ist in Bereiche aufgeteilt.
 const MISC = [['concept', '🗺️ Konzept'], ['nightrule', '🌙 Nachtregel'], ['rules', '📘 Geschäftsregeln'], ['tests', '🧪 Tests'], ['brand', '🏷️ Marke']];
 const isMisc = k => MISC.some(([x]) => x === k);
-const SUBS = [['kpi', '📊 Überblick'], ['todo', '✅ Empfehlungen'], ['log', '🕘 Änderungen'], ['auto', '🤖 Auto-Kampagnen'], ['kw', '🔑 Keywords & Ranking'], ['pt', '🎯 Produkt-Targets'], ['conv', '📈 Conversion'], ['perf', '⚖️ Gut / zu teuer'], ['comp', '🥊 Konkurrenz']];
+const SUBS = [['kpi', '📊 Überblick'], ['todo', '✅ Empfehlungen'], ['log', '🕘 Änderungen'], ['auto', '🤖 Auto-Kampagnen'], ['kw', '🔑 Keywords & Ranking'], ['pt', '🎯 Produkt-Targets'], ['conv', '📈 Conversion'], ['sqp', '🔎 SQP'], ['perf', '⚖️ Gut / zu teuer'], ['comp', '🥊 Konkurrenz']];
 const BID_SUBS = ['auto', 'kw', 'pt', 'perf'];   // Bereiche mit Geboten: dort steht der Hinweis auf die normalen Gebote
 let MISC_LAST = 'concept', SUB = 'kpi';
 try { const m = localStorage.getItem('analyse_misc'); if (isMisc(m)) MISC_LAST = m; const x = localStorage.getItem('analyse_sub'); if (SUBS.some(([k]) => k === x)) SUB = x; } catch (e) {}
@@ -1018,7 +1027,7 @@ function show(key) {
   loadPL();
   const p = DATA.products.find(x => x.key === key);
   LOGSETS = [];
-  drawProduct(render(p));
+  drawProduct(render(p)); drawSqp();
   bidNote(key);
 }
 // Hinweis über den Tabellen: angezeigt werden immer die normalen Gebote; hier steht, ob gerade nach Uhrzeit gesenkt ist
@@ -1057,6 +1066,87 @@ function ptRows(p, rows, PP, be, fold) {
   }).join('') + offToggle(fold, offCount(p, rows), 13) + '</table></td></tr>';
 }
 
+// ---------- SQP (Amazon Search Query Performance): je Artikel, Größe, Suchbegriff und Woche ----------
+let SQP = null, SQV = '', SQK = '', SQW = '', SQP_FOR = '';
+const SQ_US = '#d97a00', SQ_MK = 'var(--link)';
+const sqW = w => dShort(w[0]) + '–' + dShort(w[1]);
+const sqR = (a, b) => b ? a / b * 100 : null;
+/** Summe über die gewählten Suchbegriffe einer Woche; Markt zählt je Suchbegriff einmal, „wir“ über die gewählten Größen. */
+function sqSum(rows, qs, v) {
+  const t = { vol: 0, mi: 0, mc: 0, mb: 0, mp: 0, i: 0, c: 0, b: 0, p: 0, n: 0 };
+  qs.forEach(q => { const r = rows[q]; if (!r) return; t.n++;
+    const add = (k, x) => t[k] = x == null || t[k] == null ? null : t[k] + x;   // null = von Amazon (noch) nicht geliefert
+    ['vol', 'mi', 'mc', 'mb', 'mp'].forEach((k, j) => add(k, r.m[j]));
+    Object.entries(r.v).forEach(([l, x]) => { if (!v || l === v) ['i', 'c', 'b', 'p'].forEach((k, j) => add(k, x[j])); }); });
+  t.ctr = sqR(t.c, t.i); t.cvr = sqR(t.p, t.c); t.mctr = sqR(t.mc, t.mi); t.mcvr = sqR(t.mp, t.mc); t.share = sqR(t.p, t.mp); t.cshare = sqR(t.c, t.mc);
+  return t;
+}
+/** Alle verkauften Einheiten der Woche (Sellerboard); null, wenn ein Tag fehlt – sonst wäre der SQP-Anteil zu hoch. */
+function sqUnits(key, w, v, one) {
+  const V = ((HIST && HIST.products || {})[key] || {}).variants || {}; let n = 0;
+  for (let d = w[0]; d <= w[1]; d = dAdd(d, 1)) { if (!V[d]) return null; Object.entries(V[d]).forEach(([l, x]) => { if (!v || one || l === v) n += x.units || 0; }); }
+  return n;
+}
+function sqD(a, b, pts) {
+  if (a == null || b == null) return '';
+  if (!b) return a ? '<span class="muted">neu</span>' : '';
+  const d = pts ? a - b : (a - b) / b * 100; if (Math.abs(d) < 0.05) return '<span class="muted">±0</span>';
+  return `<span class="${d > 0 ? 'green' : 'red'}">${d > 0 ? '▲ +' : '▼ '}${d.toLocaleString('de-DE', { maximumFractionDigits: pts ? 1 : 0 })} ${pts ? 'Pkt.' : '%'}</span>`;
+}
+function sqChart(title, wk, series, f, line) {
+  const W = 340, H = 150, L = 38, B = 20, T = 8, n = wk.length, mx = Math.max(1e-9, ...series.flatMap(s => s.d.map(v => v || 0)));
+  const e = Math.pow(10, Math.floor(Math.log10(mx))), top = [1, 2, 2.5, 5, 10].map(x => x * e).find(x => x >= mx), y = v => T + (H - T - B) * (1 - v / top), st = (W - L - 4) / n, cx = i => L + st * (i + .5);
+  let g = [0, .5, 1].map(k => `<line x1="${L}" x2="${W - 4}" y1="${y(top * k)}" y2="${y(top * k)}" style="stroke:var(--border)" stroke-width="1"/><text x="${L - 5}" y="${y(top * k) + 3}" font-size="9" text-anchor="end" style="fill:var(--muted)">${f(top * k)}</text>`).join('');
+  series.forEach(s => {
+    if (line) {
+      let run = []; const flush = () => { if (run.length > 1) g += `<polyline points="${run.join(' ')}" fill="none" style="stroke:${s.c}" stroke-width="2" stroke-linejoin="round"/>`; run = []; };
+      s.d.forEach((v, i) => { if (v == null) flush(); else run.push(`${cx(i)},${y(v)}`); }); flush();
+      s.d.forEach((v, i) => { if (v != null) g += `<circle cx="${cx(i)}" cy="${y(v)}" r="4" style="fill:${s.c};stroke:var(--panel2)" stroke-width="2"/>`; });
+    } else { const bw = Math.min(24, st * .6); s.d.forEach((v, i) => { if (!v) return; const h = y(0) - y(v), r = Math.min(4, h); g += `<path d="M${cx(i) - bw / 2},${y(0)}v${-(h - r)}q0,${-r} ${r},${-r}h${bw - 2 * r}q${r},0 ${r},${r}v${h - r}z" style="fill:${s.c}"/>`; }); }
+  });
+  wk.forEach((w, i) => {
+    g += `<text x="${cx(i)}" y="${H - 5}" font-size="9" text-anchor="middle" style="fill:var(--muted)">${n > 7 && i % 2 !== (n - 1) % 2 ? '' : sqW(w).split('–')[0]}</text>`;
+    g += `<rect class="hit" x="${L + st * i}" y="${T}" width="${st}" height="${H - T - B}" fill="transparent"><title>${sqW(w)}\n${series.map(s => `${s.l}: ${s.d[i] == null ? '–' : f(s.d[i])}`).join('\n')}</title></rect>`;
+  });
+  return `<div><h3>${title}</h3><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(title)} je Woche">${g}</svg>${series.length > 1 ? `<div class="legend">${series.map(s => `<span><i style="background:${s.c}"></i>${s.l}</span>`).join('')}</div>` : ''}</div>`;
+}
+async function drawSqp() {
+  if (!SQP) { try { SQP = await (await fetch('data/sqp.json?ts=' + Date.now())).json(); } catch (e) { SQP = { weeks: [], products: {} }; } }
+  const box = document.getElementById('sqp_box'); if (!box) return;
+  const key = current, P = SQP.products[key], wk = SQP.weeks;
+  if (!P || !wk.length) { box.innerHTML = '<div class="empty">Für diesen Artikel gibt es noch keine SQP-Daten von Amazon.</div>'; return; }
+  if (SQP_FOR !== key) { SQP_FOR = key; SQV = ''; SQK = ''; SQW = ''; }
+  const W = wk.map(w => P.weeks[w[0]] || {}), vol = {};
+  W.forEach(r => Object.entries(r).forEach(([q, x]) => vol[q] = Math.max(vol[q] || 0, x.m[0])));
+  const all = Object.keys(vol).sort((a, b) => vol[b] - vol[a]), top = P.keywords.filter(q => vol[q] != null);
+  const qs = SQK === '*' ? all : SQK ? [SQK] : top, one = P.labels.length === 1;
+  const S = W.map(r => sqSum(r, qs, SQV)), U = wk.map(w => SQK && SQK !== '*' ? null : sqUnits(key, w, SQV, one));
+  const last = wk.length - 1, a = S[last], b = S[last - 1] || {}, single = SQK && SQK !== '*';
+  const card = (l, v, d, ml, m) => `<div><div class="l">${l}</div><div class="v">${v}</div><div>${d || '<span class="muted">–</span>'} <span class="muted">zur Vorwoche</span></div><div class="m"><span>${ml}</span><b>${m}</b></div></div>`;
+  const opt = (v, t, c) => `<option value="${esc(v)}" ${v === c ? 'selected' : ''}>${esc(t)}</option>`;
+  let h = `<h2>Suchbegriffe bei Amazon (SQP) <span class="hint">Search Query Performance · Wochen So–Sa · letzte Woche ${sqW(wk[last])} · Stand ${esc(SQP.updated)} · „wir“ = organisch und Werbung zusammen</span></h2>
+  <div class="sq-f"><label>Suchbegriffe <select onchange="SQK=this.value;drawSqp()">${opt('', `Top-10-Keywords (${top.length} im Bericht)`, SQK)}${opt('*', `Alle Suchbegriffe (${all.length})`, SQK)}${all.map(q => opt(q, `${q} (Vol. ${fmtInt(vol[q])})`, SQK)).join('')}</select></label>
+  ${one ? '' : `<label>Größe <select onchange="SQV=this.value;drawSqp()">${opt('', 'Alle Größen', SQV)}${P.labels.map(l => opt(l, l, SQV)).join('')}</select></label>`}</div>
+  <div class="sq-k">${single ? card('Suchvolumen', fmtInt(a.vol), sqD(a.vol, b.vol), 'Unser Klickanteil', fmtPct(a.cshare)) : ''}
+  ${card('Impressionen', fmtInt(a.i), sqD(a.i, b.i), 'Markt', fmtInt(a.mi))}${card('Klicks', fmtInt(a.c), sqD(a.c, b.c), 'Markt', fmtInt(a.mc))}${card('CTR', fmtPct(a.ctr), sqD(a.ctr, b.ctr, 1), 'Markt', fmtPct(a.mctr))}
+  ${card('Warenkörbe', fmtInt(a.b), sqD(a.b, b.b), 'Markt', fmtInt(a.mb))}${card('Käufe', fmtInt(a.p), sqD(a.p, b.p), 'Markt', fmtInt(a.mp))}${card('Conversion', fmtPct(a.cvr), sqD(a.cvr, b.cvr, 1), 'Markt', fmtPct(a.mcvr))}
+  ${card('Marktanteil Käufe', fmtPct(a.share), sqD(a.share, b.share, 1), 'Klickanteil', fmtPct(a.cshare))}
+  ${single ? '' : card('Verkäufe gesamt', U[last] == null ? '–' : fmtInt(U[last]), sqD(U[last], U[last - 1]), 'aus dieser Auswahl', U[last] ? fmtPct(a.p / U[last] * 100) : '–')}</div>
+  <div class="sq-c">${sqChart('Impressionen', wk, [{ l: 'wir', c: SQ_US, d: S.map(x => x.i) }], v => fmtInt(Math.round(v)))}${sqChart('Klicks', wk, [{ l: 'wir', c: SQ_US, d: S.map(x => x.c) }], v => fmtInt(Math.round(v)))}${sqChart('Käufe', wk, [{ l: 'wir', c: SQ_US, d: S.map(x => x.p) }], v => (+v.toFixed(1)).toLocaleString('de-DE'))}
+  ${sqChart('CTR', wk, [{ l: 'wir', c: SQ_US, d: S.map(x => x.ctr) }, { l: 'Markt', c: SQ_MK, d: S.map(x => x.mctr) }], v => fmtPct(v), true)}${sqChart('Conversion', wk, [{ l: 'wir', c: SQ_US, d: S.map(x => x.cvr) }, { l: 'Markt', c: SQ_MK, d: S.map(x => x.mcvr) }], v => fmtPct(v), true)}${sqChart('Marktanteil Käufe', wk, [{ l: 'wir', c: SQ_US, d: S.map(x => x.share) }], v => fmtPct(v), true)}</div>`;
+  const c2 = (v, d) => `<td class="num">${v}<div style="font-size:11px">${d}</div></td>`;
+  h += `<h2>Wochenübersicht</h2><div class="tw"><table><tr><th>Woche</th>${single ? '<th class="num">Volumen</th>' : ''}<th class="num">Impressionen</th><th class="num">Klicks</th><th class="num">CTR</th><th class="num">Warenkörbe</th><th class="num">Käufe</th><th class="num">Conversion</th><th class="num">Conv. Markt</th><th class="num">Marktanteil</th>${single ? '' : '<th class="num">Verkäufe gesamt</th><th class="num">SQP-Anteil</th>'}</tr>${wk.map((w, i) => { const x = S[i], y = S[i - 1] || {};
+    if (!x.n) return `<tr><td><b>${sqW(w)}</b></td><td colspan="10" class="muted">nicht im Bericht dieser Woche</td></tr>`;
+    return `<tr><td><b>${sqW(w)}</b></td>${single ? c2(fmtInt(x.vol), sqD(x.vol, y.vol)) : ''}${c2(fmtInt(x.i), sqD(x.i, y.i))}${c2(fmtInt(x.c), sqD(x.c, y.c))}${c2(fmtPct(x.ctr), sqD(x.ctr, y.ctr, 1))}${c2(fmtInt(x.b), sqD(x.b, y.b))}${c2(fmtInt(x.p), sqD(x.p, y.p))}${c2(fmtPct(x.cvr), sqD(x.cvr, y.cvr, 1))}<td class="num">${fmtPct(x.mcvr)}</td>${c2(fmtPct(x.share), sqD(x.share, y.share, 1))}${single ? '' : c2(U[i] == null ? '–' : fmtInt(U[i]), sqD(U[i], U[i - 1])) + `<td class="num">${U[i] ? fmtPct(x.p / U[i] * 100) : '–'}</td>`}</tr>`; }).reverse().join('')}</table></div>`;
+  const wi = Math.max(0, SQW ? wk.findIndex(w => w[0] === SQW) : last), R = W[wi], list = (single ? top.includes(SQK) ? top : [SQK, ...top] : qs).map(q => [q, R[q] && sqSum(R, [q], SQV)]).sort((x, y) => (y[1] ? y[1].vol : -1) - (x[1] ? x[1].vol : -1));
+  h += `<h2>Suchbegriffe im Einzelnen <span class="hint">Klick auf einen Suchbegriff zeigt seinen Verlauf · Δ = unsere Conversion minus Markt</span></h2><div class="sq-f"><label>Woche <select onchange="SQW=this.value;drawSqp()">${wk.map((w, i) => `<option value="${w[0]}" ${i === wi ? 'selected' : ''}>${sqW(w)}</option>`).reverse().join('')}</select></label></div>
+  <div class="tw"><table><tr><th>Suchbegriff</th><th class="num">Volumen</th><th class="num">Impressionen</th><th class="num">Klicks</th><th class="num">CTR</th><th class="num">Warenkörbe</th><th class="num">Käufe wir</th><th class="num">Käufe Markt</th><th class="num">Marktanteil</th><th class="num">Conv. wir</th><th class="num">Conv. Markt</th><th class="num">Δ</th></tr>${list.map(([q, x]) => { const n = `<td><button class="ren" data-q="${esc(q)}" onclick="SQK=this.dataset.q;drawSqp()" style="text-align:left;color:inherit;${q === SQK ? 'font-weight:700' : ''}">${esc(q)}${q === SQK ? ' ◀' : ''}</button></td>`;
+    if (!x) return `<tr>${n}<td colspan="11" class="muted">nicht im Bericht dieser Woche</td></tr>`;
+    const dl = x.cvr != null && x.mcvr != null ? x.cvr - x.mcvr : null;
+    return `<tr>${n}<td class="num">${fmtInt(x.vol)}</td><td class="num">${fmtInt(x.i)}</td><td class="num">${fmtInt(x.c)}</td><td class="num">${fmtPct(x.ctr)}</td><td class="num">${fmtInt(x.b)}</td><td class="num">${fmtInt(x.p)}</td><td class="num">${fmtInt(x.mp)}</td><td class="num">${fmtPct(x.share)}</td><td class="num">${fmtPct(x.cvr)}</td><td class="num">${fmtPct(x.mcvr)}</td><td class="num">${dl == null ? '–' : `<span class="${dl >= 0 ? 'green' : 'red'}">${dl > 0 ? '+' : ''}${dl.toLocaleString('de-DE', { maximumFractionDigits: 1 })}</span>`}</td></tr>`; }).join('')}</table></div>
+  <div class="muted" style="font-size:11px;margin-top:4px">Amazon meldet je Größe höchstens 100 Suchbegriffe pro Woche und liefert eine Woche erst einige Tage nach ihrem Ende. „Verkäufe gesamt“ steht nur da, wenn alle sieben Tage vorliegen.</div>`;
+  box.innerHTML = h;
+}
 function chart(daily) {
   const W = 700, H = 170, pad = 26, n = daily.length; if (!n) return '';
   const maxS = Math.max(1, ...daily.map(d => d.sessions || 0)), maxU = Math.max(1, ...daily.map(d => d.units || 0));
@@ -1634,6 +1724,7 @@ function render(p) {
   const tbp = p.targets_by_period || { '14': { good: p.targets_good, bad: p.targets_bad } };
   const per = tbp[TPERIOD] ? TPERIOD : '14';
   const plab = Object.fromEntries(PERIODS);
+  h += '<!--sub:sqp:--><div id="sqp_box"><div class="muted">Lade SQP-Daten …</div></div>';
   h += `<!--sub:perf:--><h2>Keywords &amp; Targets <span class="hint">Zeitraum:</span> ${PERIODS.map(([x]) => pBtn(p, x, plab[x], x === per, !tbp[x])).join(' ')}</h2>${per === '1' ? YDISC : ''}`;
   h += tTable(tbp[per].good, 'Läuft gut', 'Top 10 nach Klicks · ACOS ≤ Gewinnschwelle · ' + plab[per]) + tTable(tbp[per].bad, 'Zu teuer', 'Top 10 nach Klicks · ACOS über Gewinnschwelle oder ohne Bestellung · ' + plab[per])
     + (tbp[per].idle ? tTable(tbp[per].idle, 'Wird nicht ausgespielt', 'aktiv, aber kaum Impressionen/Klicks (unter 100 Impr. je 7 Tage, unter 3 Klicks) · Hauptkeywords zuerst · ' + plab[per] + (tbp[per].idle.length && tbp[per].idle[0].idle_total > tbp[per].idle.length ? ' · ' + tbp[per].idle.length + ' von ' + tbp[per].idle[0].idle_total : '') + ' · Gebot erhöhen schlägt GR-5 vor') : '');
