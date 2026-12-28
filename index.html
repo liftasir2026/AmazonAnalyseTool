@@ -49,6 +49,13 @@
     nav.tabs button { font: inherit; font-size: 14px; padding: 9px 16px; border: 1px solid var(--tabb); border-bottom: none; border-radius: 10px 10px 0 0; background: var(--tab); color: var(--tabtext); cursor: pointer; white-space: nowrap; }
     nav.tabs button.active { background: var(--panel); color: var(--text); font-weight: 700; border-color: #f90; box-shadow: inset 0 3px 0 #f90; }
     .container { padding: 0 32px 40px; }
+    nav.subtabs { display: flex; gap: 6px; flex-wrap: wrap; margin: -4px 0 18px; padding-bottom: 14px; border-bottom: 1px solid var(--tabb); }
+    nav.subtabs:empty { display: none; }
+    nav.subtabs button { font: inherit; font-size: 13px; padding: 6px 13px; border: 1px solid var(--tabb); border-radius: 999px; background: var(--tab); color: var(--tabtext); cursor: pointer; white-space: nowrap; }
+    nav.subtabs button.active { background: #f90; border-color: #f90; color: #1a1208; font-weight: 700; }
+    nav.subtabs button .n { margin-left: 6px; font-size: 11px; font-weight: 700; padding: 0 6px; border-radius: 9px; background: rgba(217,130,43,.25); }
+    nav.subtabs button.active .n { background: rgba(0,0,0,.18); }
+    .pane[hidden] { display: none; } .pane > h2:first-child { margin-top: 0; }
     .panel { background: var(--panel); border-radius: 0 12px 12px 12px; padding: 22px 24px; box-shadow: var(--shadow); }
     .empty { padding: 40px; text-align: center; color: var(--muted); }
     .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); background: var(--kpi); color: #fff; border-radius: 12px; overflow: hidden; margin-bottom: 22px; }
@@ -216,10 +223,11 @@
     .kz tr.note > td > * { max-width: 760px; }
     @media (max-width: 900px) { .grid2 { grid-template-columns: 1fr; } header, nav.tabs, .container { padding-left: 16px; padding-right: 16px; } }
     @media (max-width: 700px) {
-      .act { grid-template-columns: 1fr; } .act .ctl { justify-content: flex-start; }
+      .act { grid-template-columns: minmax(0, 1fr); } .act > *, .reco { min-width: 0; overflow-wrap: anywhere; } .act .ctl { justify-content: flex-start; }
       header { padding: 12px 16px; gap: 8px; } header h1 { font-size: 18px; } header p { display: none; }
       nav.tabs { flex-wrap: nowrap; overflow-x: auto; padding-top: 10px; -webkit-overflow-scrolling: touch; }
       nav.tabs button { font-size: 13px; padding: 8px 12px; }
+      nav.subtabs { flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; }
       .container { padding: 0 0 30px; } .panel { border-radius: 0; padding: 14px 12px; }
       .kpis { grid-template-columns: 1fr 1fr; } .kpi { padding: 10px 12px; border-bottom: 1px solid rgba(255,255,255,.08); } .kpi .v { font-size: 19px; }
       h2 { font-size: 15px; margin-top: 22px; }
@@ -254,7 +262,7 @@
   </div>
 </header>
 <nav class="tabs" id="tabs"></nav>
-<div class="container"><div class="panel" id="panel"><div class="empty">Lade Daten …</div></div></div>
+<div class="container"><div class="panel"><nav class="subtabs" id="subtabs" aria-label="Bereiche"></nav><div id="panel"><div class="empty">Lade Daten …</div></div></div></div>
 
 <script>
 function toggleTheme() { const t = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'; document.documentElement.dataset.theme = t; try { localStorage.setItem('analyse_theme', t); } catch (e) {} setThm(); }
@@ -558,10 +566,10 @@ async function loadDay(day) {
   const ORD = ['etikett', 'impraeg', 'kamin', 'kamin2er', 'grill', 'schimmel'];  // Reihenfolge nach Wichtigkeit (Lif, 17.12.)
   const rk = k => { const i = ORD.indexOf(k); return i < 0 ? 99 : i; };
   DATA.products.sort((a, b) => rk(a.key) - rk(b.key));
-  tabs.innerHTML = '<button data-k="concept">🗺️ Konzept</button>' + DATA.products.map(p => `<button data-k="${p.key}">${esc(p.name)}</button>`).join('') + `<button data-k="nightrule">🌙 Nachtregel</button><button data-k="rules">📘 Geschäftsregeln</button><button data-k="tests">🧪 Tests</button><button data-k="brand">🏷️ Marke</button>`;
-  tabs.querySelectorAll('button').forEach(b => b.onclick = () => show(b.dataset.k));
+  tabs.innerHTML = DATA.products.map(p => `<button data-k="${p.key}">${esc(p.name)}</button>`).join('') + '<button data-k="misc">🗂️ Sonstiges</button>';
+  tabs.querySelectorAll('button').forEach(b => b.onclick = () => show(b.dataset.k === 'misc' ? MISC_LAST : b.dataset.k));
   let saved = null; try { saved = localStorage.getItem('analyse_tab'); } catch (e) {}
-  show(saved === 'concept' || saved === 'nightrule' || saved === 'rules' || saved === 'tests' || saved === 'brand' || DATA.products.some(p => p.key === saved) ? saved : (current && DATA.products.some(p => p.key === current) ? current : DATA.products[0].key));
+  show(isMisc(saved) || DATA.products.some(p => p.key === saved) ? saved : (current && DATA.products.some(p => p.key === current) ? current : DATA.products[0].key));
 }
 
 // ---------- Tests (z. B. Preisänderungen): Vorher/Nachher je 7 Tage, Störfaktoren aus dem Änderungsprotokoll ----------
@@ -909,7 +917,7 @@ const PL_ST = { LEGACY_FOR_SALES: 'Dynamisch – nur senken', AUTO_FOR_SALES: 'D
 const PL_SH = { LEGACY_FOR_SALES: '↓', AUTO_FOR_SALES: '↕', MANUAL: 'fest' };
 function loadPL() {
   if (!PLLOAD) PLLOAD = fetch('api.php?action=placements&ts=' + Date.now()).then(r => r.json()).then(r => {
-    if (r.ok) { PLMAP = {}; r.campaigns.forEach(c => PLMAP[c.campaign_id] = c); if (current !== 'concept' && current !== 'nightrule' && current !== 'rules' && current !== 'tests' && current !== 'brand' && DATA) show(current); }
+    if (r.ok) { PLMAP = {}; r.campaigns.forEach(c => PLMAP[c.campaign_id] = c); if (!isMisc(current) && DATA) show(current); }
   }).catch(() => {});
   return PLLOAD;
 }
@@ -967,9 +975,41 @@ async function renderBR() {
   panel.innerHTML = h;
 }
 
+// Untertabs: „Sonstiges“ bündelt alles, was kein Artikel ist; jeder Artikel ist in Bereiche aufgeteilt.
+const MISC = [['concept', '🗺️ Konzept'], ['nightrule', '🌙 Nachtregel'], ['rules', '📘 Geschäftsregeln'], ['tests', '🧪 Tests'], ['brand', '🏷️ Marke']];
+const isMisc = k => MISC.some(([x]) => x === k);
+const SUBS = [['kpi', '📊 Überblick'], ['todo', '✅ Empfehlungen'], ['log', '🕘 Änderungen'], ['auto', '🤖 Auto-Kampagnen'], ['kw', '🔑 Keywords & Ranking'], ['pt', '🎯 Produkt-Targets'], ['conv', '📈 Conversion'], ['perf', '⚖️ Gut / zu teuer'], ['comp', '🥊 Konkurrenz']];
+const BID_SUBS = ['auto', 'kw', 'pt', 'perf'];   // Bereiche mit Geboten: dort steht der Hinweis auf die normalen Gebote
+let MISC_LAST = 'concept', SUB = 'kpi';
+try { const m = localStorage.getItem('analyse_misc'); if (isMisc(m)) MISC_LAST = m; const x = localStorage.getItem('analyse_sub'); if (SUBS.some(([k]) => k === x)) SUB = x; } catch (e) {}
+function subNav(items, active, pick) {
+  const nav = document.getElementById('subtabs');
+  nav.innerHTML = items.map(([k, l, n]) => `<button data-k="${k}" class="${k === active ? 'active' : ''}" aria-pressed="${k === active}">${esc(l)}${n ? `<span class="n">${n}</span>` : ''}</button>`).join('');
+  nav.querySelectorAll('button').forEach(b => b.onclick = () => pick(b.dataset.k));
+}
+/** render() trennt die Bereiche mit <!--sub:key:zahl-->; jeder wird ein eigener Block, sichtbar ist nur der gewählte. */
+function drawProduct(html) {
+  const panel = document.getElementById('panel'), bits = html.split(/<!--sub:(\w+):(\d*)-->/), parts = {};
+  for (let i = 1; i < bits.length; i += 3) { const q = parts[bits[i]] = parts[bits[i]] || { h: '', n: 0 }; q.h += bits[i + 2]; q.n += +bits[i + 1] || 0; }
+  panel.innerHTML = bits[0]; if (bits.length < 2) { subNav([], '', () => {}); return; }
+  const have = SUBS.filter(([k]) => parts[k] && parts[k].h.trim());
+  const note = document.createElement('div'); note.id = 'bid_note'; note.className = 'reco'; note.textContent = 'Alle Gebote auf dieser Seite sind deine normalen Gebote, ohne die Senkung nach Uhrzeit.'; panel.append(note);
+  have.forEach(([k]) => { const d = document.createElement('div'); d.className = 'pane'; d.dataset.sub = k; d.innerHTML = parts[k].h; panel.append(d); });
+  if (parts.foot) { const d = document.createElement('div'); d.innerHTML = parts.foot.h; panel.append(d); }
+  const pick = (k, save) => {
+    if (save) { SUB = k; try { localStorage.setItem('analyse_sub', k); } catch (e) {} }
+    const a = have.some(([x]) => x === k) ? k : 'kpi';   // z. B. Kamin 2er hat keine Auto-Kampagnen
+    panel.querySelectorAll('.pane').forEach(d => d.hidden = d.dataset.sub !== a);
+    note.hidden = !BID_SUBS.includes(a);
+    subNav(have.map(([x, l]) => [x, l, parts[x].n]), a, x => pick(x, true));
+  };
+  pick(SUB);
+}
+
 function show(key) {
   current = key; try { localStorage.setItem('analyse_tab', key); } catch (e) {}
-  document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('active', b.dataset.k === key));
+  document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('active', b.dataset.k === (isMisc(key) ? 'misc' : key)));
+  if (isMisc(key)) { MISC_LAST = key; try { localStorage.setItem('analyse_misc', key); } catch (e) {} subNav(MISC, key, show); }
   if (key === 'concept') { renderConcept(); return; }
   if (key === 'nightrule') { renderNR(); return; }
   if (key === 'rules') { renderBR(); return; }
@@ -978,7 +1018,7 @@ function show(key) {
   loadPL();
   const p = DATA.products.find(x => x.key === key);
   LOGSETS = [];
-  document.getElementById('panel').innerHTML = render(p);
+  drawProduct(render(p));
   bidNote(key);
 }
 // Hinweis über den Tabellen: angezeigt werden immer die normalen Gebote; hier steht, ob gerade nach Uhrzeit gesenkt ist
@@ -987,7 +1027,7 @@ async function bidNote(key) {
   const el = document.getElementById('bid_note'), x = r && r.rules && r.rules[key]; if (!el || !x || current !== key) return;
   const now = x.enabled && r.live && x.mode !== 'pause' ? +x.now_pct || 0 : 0, end = (Math.floor(new Date().getHours() / 3) + 1) * 3;
   const till = x.mode === 'grid' ? ` (Zeitfenster bis ${end} Uhr)` : '';
-  el.innerHTML = 'Alle Gebote auf dieser Seite sind deine <b>normalen Gebote</b>. ' + (now ? `Bei Amazon gelten sie gerade mit <b>${gPct(now)}</b>${till}, das macht das Raster im Tab Nachtregel. Änderst du hier ein Gebot, gib das normale Gebot ein.` : 'Bei Amazon gelten sie gerade unverändert.');
+  el.innerHTML = 'Alle Gebote auf dieser Seite sind deine <b>normalen Gebote</b>. ' + (now ? `Bei Amazon gelten sie gerade mit <b>${gPct(now)}</b>${till}, das macht das Raster unter Sonstiges → Nachtregel. Änderst du hier ein Gebot, gib das normale Gebot ein.` : 'Bei Amazon gelten sie gerade unverändert.');
 }
 
 // Ausspielung eines Produkt-/Kategorie-Targets: Gebot gegen Amazons Gebotsvorschlag, dazu Impressionen pro Tag
@@ -1090,9 +1130,9 @@ const goalOk = (v, g, max) => v == null ? null : max ? v <= g : v > g;
 const goalCls = (v, g, max) => { const o = goalOk(v, g, max); return o == null ? '' : o ? 'green' : 'red'; };
 const goalTxt = (t, v, g, max) => { const o = goalOk(v, g, max); return `<span class="goal ${o == null ? '' : o ? 'ok' : 'no'}">${o == null ? '' : o ? '✓ ' : '✗ '}${t}</span>`; };
 function secOpen(id, title, badge, hint) {
-  return `<details class="sec" ${OPEN.has('sec_' + id) ? 'open' : ''} ontoggle="secTg('${id}', this)"><summary><h2><span class="tgl2">▸</span>${title} <span class="cnt">${badge}</span><span class="hint">${hint}</span></h2></summary><div class="secb">`;
+  return `<details class="sec" ${OPEN.has('zu_' + id) ? '' : 'open'} ontoggle="secTg('${id}', this)"><summary><h2><span class="tgl2">▸</span>${title} <span class="cnt">${badge}</span><span class="hint">${hint}</span></h2></summary><div class="secb">`;
 }
-function secTg(id, el) { el.open ? OPEN.add('sec_' + id) : OPEN.delete('sec_' + id); try { localStorage.setItem('analyse_open', JSON.stringify([...OPEN])); } catch (e) {} }
+function secTg(id, el) { el.open ? OPEN.delete('zu_' + id) : OPEN.add('zu_' + id); try { localStorage.setItem('analyse_open', JSON.stringify([...OPEN])); } catch (e) {} }
 function mAgg(m) {
   const r = { from: m.from, to: m.to, label: m.label, units: m.units, sales: m.sales, ad_sales: m.ad_sales, ad_cost: m.ad_cost, ad_clicks: m.ad_clicks, ad_units: m.ad_units };
   r.org_units = Math.max(r.units - r.ad_units, 0); r.org_sales = r.sales - r.ad_sales;
@@ -1424,7 +1464,7 @@ function render(p) {
   const rRange = WM ? `${wdr(WM.rF, WM.rT)}${WM.rPrev ? ' · Vorwoche (diese Woche ab Mittwoch)' : ' · ohne gestern'}` : '';
   const rKW = WM && WM.rPrev ? `KW ${isoWeek(WM.rF)}` : KW;
   const T5 = top5Now(p), T10 = top5Now(p, 10), pW = CV.profit;
-  let h = todayHtml(p) + `<div class="kpiwrap"><div class="kpis">
+  let h = '<!--sub:kpi:-->' + todayHtml(p) + `<div class="kpiwrap"><div class="kpis">
     <div class="kpi"><div class="l">BSR ${tlBtn('bsr')}</div><div class="v">${fmtInt(k.bsr_main)} ${tr('bsr')}</div><div class="s">${esc(k.bsr_main_cat || '')}${k.bsr_sub ? ' · #' + k.bsr_sub + ' ' + esc(k.bsr_sub_cat || '') : ''}</div>${spark(WM, 'bsr')}</div>
     <div class="kpi"><div class="l">Top-10-Keywords organisch ${tlBtn('top5')}</div>
       <div class="v" style="font-size:22px">${T5.n == null ? '–' : T5.n + ' <span style="font-size:14px;opacity:.6">/ ' + T5.total + ' in Top 5</span>'} ${tr('top5')}</div>
@@ -1468,26 +1508,24 @@ function render(p) {
 
   // Empfehlungen
   const recs = p.recommendations || [], nHoch = recs.filter(r => r.priority === 'hoch').length;
-  h += secOpen('reco', 'Empfehlungen', `${recs.length}${nHoch ? ` · <span class="pill hoch">${nHoch} hoch</span>` : ''}`, 'vom täglichen Lauf, nichts davon wird automatisch umgesetzt');
+  h += '<!--sub:todo:-->' + secOpen('reco', 'Empfehlungen', `${recs.length}${nHoch ? ` · <span class="pill hoch">${nHoch} hoch</span>` : ''}`, 'vom täglichen Lauf, nichts davon wird automatisch umgesetzt');
   h += recs.map(r => `<div class="reco"><div class="t"><span class="pill ${r.priority}">${esc(r.priority)}</span>${esc(r.title)}</div><div class="d">${esc(r.detail)}</div></div>`).join('') || '<div class="muted">Keine Empfehlungen.</div>';
 
   h += '</div></details>';
 
   // Aktionen
   const openActs = (p.actions || []).filter(a => !a.inline && !['executed', 'rejected', 'undone'].includes((LOG[a.id] || {}).status)).length;
-  h += secOpen('acts', 'Aktionen zum Bestätigen', openActs ? `<span class="pill mittel">${openActs} offen</span>` : '0 offen', 'Bestätigen führt die Änderung sofort bei Amazon aus (06–22 Uhr, max. ±30 %, Wert vorher prüfbar)') + actionsHtml(p) + '</div></details>';
+  h += `<!--sub:todo:${openActs}-->` + secOpen('acts', 'Aktionen zum Bestätigen', openActs ? `<span class="pill mittel">${openActs} offen</span>` : '0 offen', 'Bestätigen führt die Änderung sofort bei Amazon aus (06–22 Uhr, max. ±30 %, Wert vorher prüfbar)') + actionsHtml(p) + '</div></details>';
   const pch = CH.filter(c => c.product === p.key);
-  h += secOpen('log', 'Änderungsprotokoll', `${pch.length}${pch.some(c => c.status === 'executed' && isRecent(c)) ? ` · <span class="chg">${pch.filter(c => c.status === 'executed' && isRecent(c)).length} in ${RECENT_DAYS} T.</span>` : ''}`, `alles, was über dieses Tool bei Amazon geändert wurde, neueste zuerst · gelb markiert = in den letzten ${RECENT_DAYS} Tagen geändert`) + (pch.length
+  h += '<!--sub:log:-->' + secOpen('log', 'Änderungsprotokoll', `${pch.length}${pch.some(c => c.status === 'executed' && isRecent(c)) ? ` · <span class="chg">${pch.filter(c => c.status === 'executed' && isRecent(c)).length} in ${RECENT_DAYS} T.</span>` : ''}`, `alles, was über dieses Tool bei Amazon geändert wurde, neueste zuerst · gelb markiert = in den letzten ${RECENT_DAYS} Tagen geändert`) + (pch.length
     ? `<div class="tw"><table><tr><th>Wann</th><th>Wo geändert</th><th>Keyword / Target</th><th>Kampagne</th><th class="num">Vorher</th><th class="num">Nachher</th><th>Status</th></tr>${pch.slice(0, 15).map(c => `<tr class="${c.status === 'executed' && isRecent(c) ? 'waschg' : ''}"><td style="white-space:nowrap">${esc(c.at)}</td><td>${esc(c.source)}</td><td>${esc(c.label)}</td><td>${esc(c.campaign)}</td><td class="num">${c.status === 'drift' ? '–' : chVal(c, c.previous)}</td><td class="num">${c.status === 'drift' ? '–' : chVal(c, c.value)}</td><td>${chStatus(c)}</td></tr>`).join('')}</table></div>${pch.length > 15 ? `<div style="margin-top:4px">${logBtn('alle Änderungen ' + p.name, pch)}</div>` : ''}`
     : '<div class="muted">Noch keine Änderungen über das Tool.</div>') + '</div></details>';
-
-  const autoPos = h.length;   // Auto-Kampagnen stehen direkt unter dem Änderungsprotokoll (Tabelle wird unten gebaut)
 
   // Ranking
   const r = p.ranks || { dates: [], rows: [] };
   const mk = r.rows.find(x => x.market)?.market;
   const ncol = r.dates.length + 7;
-  h += `<div id="bid_note" class="reco">Alle Gebote auf dieser Seite sind deine normalen Gebote, ohne die Senkung nach Uhrzeit.</div>`;
+  h += '<!--sub:kw:-->';
   h += `<h2>Organisches Ranking, Markt &amp; Kampagnen <span class="hint">Top 10 Keywords nach Suchvolumen · Ranking letzte 7 Tage + heute · ↳ Zeilen = weitere Varianten (Live-Suche, Seite 1–2, Verlauf ab 29.11.) · grün = besser als Vortag · Markt = alle Käufe unter dem Suchbegriff bei Amazon${mk ? ' (' + esc(mk.period) + ')' : ''}</span></h2><div class="tw"><table class="rk"><tr><th>Keyword</th>${r.dates.map((d, i) => `<th class="num ${i === r.dates.length - 1 ? 'today' : ''}">${i === r.dates.length - 1 ? 'Heute' : dShort(d)}</th>`).join('')}<th class="num">Anzeige heute</th><th class="num mk">Suchen</th><th class="num mk">Käufe Markt</th><th class="num mk">Conv. Markt</th><th class="num mk">eure Käufe</th><th class="num mk">eure Conv.</th></tr>`;
   r.rows.slice().sort((x, y) => (y.market?.searches ?? -1) - (x.market?.searches ?? -1)).forEach(row => {
     const m = row.market;
@@ -1530,6 +1568,7 @@ function render(p) {
 
   // Kategorie-Kampagne (steht über den Produkt-Targets)
   const ctg = (p.category_targets || {}).items || [];
+  h += '<!--sub:pt:-->';
   if (ctg.length) {
     const CP = ['1', '2', '3', '7'].includes(TPERIOD) ? TPERIOD : '14';
     h += `<h2>Kategorie-Kampagne <span class="hint">Werbung auf allen Produktseiten einer Amazon-Kategorie · beworben wird das größte Pack</span></h2>
@@ -1559,7 +1598,7 @@ function render(p) {
 
   // Conversion
   const daily = p.daily || [];
-  h += `<h2>Conversion letzte 14 Tage <span class="hint">Sitzungen enthalten organischen und Werbe-Traffic</span></h2>${chart(daily)}`;
+  h += `<!--sub:conv:--><h2>Conversion letzte 14 Tage <span class="hint">Sitzungen enthalten organischen und Werbe-Traffic</span></h2>${chart(daily)}`;
   h += `<div class="tw"><table><tr><th>Tag</th><th class="num">Sitzungen</th><th class="num">Werbeklicks</th><th class="num">Einheiten</th><th class="num">davon Werbung</th><th class="num">davon organisch</th><th class="num">Conv. gesamt</th><th class="num">Conv. Werbung</th><th class="num">Umsatz</th><th class="num">Werbeumsatz</th><th class="num">Organisch</th><th class="num">Werbekosten</th><th class="num">ACOS</th></tr>`;
   daily.slice().reverse().forEach(d => {
     const a = agg([d], 1);
@@ -1586,28 +1625,28 @@ function render(p) {
         ${t.action_id ? bidCell(t.action_id, t.bid) : `<td class="num">${fmtEur(t.bid)}</td><td></td>`}</tr>`;
     }).join('') || '<tr><td colspan="11" class="muted">Keine Einträge.</td></tr>') + (fold ? offToggle(fold, rows.filter(tOff).length, 11) : '') +
     `</table></div></div>`;
-  if (p.auto_targets) {
+  if (p.auto_targets && Object.values(p.auto_targets).some(l => l && l.length)) {
     const ap = p.auto_targets[TPERIOD] ? TPERIOD : '14', al = Object.fromEntries(PERIODS), rows = p.auto_targets[ap] || [];
     const bud = {}; rows.forEach(t => bud[t.campaign_id] = t.budget); const n = Object.keys(bud).length;
     const auto = `<h2>Auto-Kampagnen <span class="hint">gehen in die Breite und finden neue Suchbegriffe · ${n} ${n === 1 ? 'Kampagne' : 'Kampagnen'} · Tagesbudget ${fmtEur(Object.values(bud).reduce((a, b) => a + (+b || 0), 0))} · Zeitraum:</span> ${PERIODS.map(([x]) => pBtn(p, x, al[x], x === ap, !p.auto_targets[x])).join(' ')}</h2>${ap === '1' ? YDISC : ''}` + tTable(rows, '', '', 'auto:' + p.key).replace(/<h3[^>]*>.*?<\/h3>/, '');
-    h = h.slice(0, autoPos) + auto + h.slice(autoPos);
+    h += '<!--sub:auto:-->' + auto;
   }
   const tbp = p.targets_by_period || { '14': { good: p.targets_good, bad: p.targets_bad } };
   const per = tbp[TPERIOD] ? TPERIOD : '14';
   const plab = Object.fromEntries(PERIODS);
-  h += `<h2>Keywords &amp; Targets <span class="hint">Zeitraum:</span> ${PERIODS.map(([x]) => pBtn(p, x, plab[x], x === per, !tbp[x])).join(' ')}</h2>${per === '1' ? YDISC : ''}`;
+  h += `<!--sub:perf:--><h2>Keywords &amp; Targets <span class="hint">Zeitraum:</span> ${PERIODS.map(([x]) => pBtn(p, x, plab[x], x === per, !tbp[x])).join(' ')}</h2>${per === '1' ? YDISC : ''}`;
   h += tTable(tbp[per].good, 'Läuft gut', 'Top 10 nach Klicks · ACOS ≤ Gewinnschwelle · ' + plab[per]) + tTable(tbp[per].bad, 'Zu teuer', 'Top 10 nach Klicks · ACOS über Gewinnschwelle oder ohne Bestellung · ' + plab[per])
     + (tbp[per].idle ? tTable(tbp[per].idle, 'Wird nicht ausgespielt', 'aktiv, aber kaum Impressionen/Klicks (unter 100 Impr. je 7 Tage, unter 3 Klicks) · Hauptkeywords zuerst · ' + plab[per] + (tbp[per].idle.length && tbp[per].idle[0].idle_total > tbp[per].idle.length ? ' · ' + tbp[per].idle.length + ' von ' + tbp[per].idle[0].idle_total : '') + ' · Gebot erhöhen schlägt GR-5 vor') : '');
   h += `<div class="muted" style="font-size:11px;margin-top:4px">Alle Kampagnen inkl. pausierter (an/aus = Kampagne, Anzeigengruppe und Keyword/Target aktiv). Gebot speichern gilt sofort bei Amazon (06–22 Uhr, max. ±30 % pro Schritt, 0,10–3,00 €). ✎ ändert den Kampagnennamen bei Amazon.</div>`;
 
   // Konkurrenz
-  h += `<h2>Konkurrenz <span class="hint">live von Amazon.de, Hauptkeyword</span></h2><div class="tw"><table><tr><th>ASIN</th><th>Produkt</th><th class="num">Preis</th><th class="num">Bewertung</th><th class="num">Gekauft/Monat</th><th class="num">Organisch</th><th class="num">Anzeige</th><th>Notiz</th></tr>`;
+  h += `<!--sub:comp:--><h2>Konkurrenz <span class="hint">live von Amazon.de, Hauptkeyword</span></h2><div class="tw"><table><tr><th>ASIN</th><th>Produkt</th><th class="num">Preis</th><th class="num">Bewertung</th><th class="num">Gekauft/Monat</th><th class="num">Organisch</th><th class="num">Anzeige</th><th>Notiz</th></tr>`;
   (p.competitors || []).forEach(c => {
     h += `<tr class="${c.ours ? 'ours' : ''}"><td><a href="https://www.amazon.de/dp/${esc(c.asin)}" target="_blank" rel="noopener">${esc(c.asin)}</a></td><td class="wrap">${esc(c.title)}</td><td class="num">${esc(c.price || '–')}</td><td class="num">${esc(c.rating || '–')}</td><td class="num">${esc(c.bought || '–')}</td><td class="num">${c.organic ?? '–'}</td><td class="num">${c.ad ?? '–'}</td><td class="wrap">${esc(c.note || '')}</td></tr>`;
   });
   h += `</table></div>`;
 
-  h += `<div class="notes">Erstellt: ${esc(DATA.generated_at)} · Daten bis: ${esc(DATA.data_through)}${(p.notes || []).map(n => '<br>• ' + esc(n)).join('')}</div>`;
+  h += `<!--sub:foot:--><div class="notes">Erstellt: ${esc(DATA.generated_at)} · Daten bis: ${esc(DATA.data_through)}${(p.notes || []).map(n => '<br>• ' + esc(n)).join('')}</div>`;
   return h;
 }
 setThm();
