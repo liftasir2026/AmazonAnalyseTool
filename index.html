@@ -426,8 +426,11 @@ async function toggleCamp(aid, v, kid, tid, btn) {
   else if (!confirm(q)) return;
   btn.disabled = true; btn.textContent = '…';
   try {
-    const r = await (await fetch('api.php', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'toggle', id: aid, value: v, keyword_id: kid, target_id: tid, ...why }) })).json();
-    if (!r.ok) alert(r.error || 'Fehler'); else if (r.warn) alert(r.warn);
+    const send = async x => (await fetch('api.php', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'toggle', id: aid, value: v, keyword_id: kid, target_id: tid, ...why, ...x }) })).json();
+    let r = await send({});
+    if (r.ok && (r.parent_off || []).length && confirm(`${r.warn}\n\n${r.parent_off.join(' und ').replace(/^d/, 'D')} mit einschalten? Dann laufen dort alle ${r.keywords_on} aktiven Keywords.`)) r = await send({ with_parent: 1 });
+    else if (r.ok && r.warn && !(r.parent_off || []).length) alert(r.warn);
+    if (!r.ok) alert(r.error || 'Fehler');
   } catch (e) { alert('Server nicht erreichbar'); }
   await loadLog(); show(current);
 }

@@ -670,7 +670,8 @@ if (($a['type'] ?? '') === 'create_exact') {
 // "paused": Kampagne pausieren. "enabled": Kampagne einschalten und – falls angegeben – Anzeigengruppe und
 // Keyword/Target dieser Zeile ebenfalls einschalten (sonst bliebe die Zeile trotz aktiver Kampagne aus).
 // Sponsored Brands (Banner + Video): alle Keywords teilen sich eine Kampagne → immer nur dieses eine Keyword schalten.
-// Ist Kampagne oder Anzeigengruppe aus, wird sie NICHT mit eingeschaltet (sonst liefen alle anderen Keywords mit), nur gemeldet.
+// Ist Kampagne oder Anzeigengruppe aus, meldet die Antwort das mit parent_off + Zahl der aktiven Keywords. Erst nach Rückfrage (with_parent) werden sie
+// mit eingeschaltet, weil dann auch alle anderen aktiven Keywords dort laufen.
 if ($op === 'toggle' && ($a['type'] ?? '') === 'sb_keyword_bid') {
     $v = strtolower((string)($in['value'] ?? ''));
     if (!in_array($v, ['enabled', 'paused'], true)) fail('Status muss enabled oder paused sein');
@@ -688,16 +689,28 @@ if ($op === 'toggle' && ($a['type'] ?? '') === 'sb_keyword_bid') {
     // Protokoll sofort schreiben: die Änderung ist bei Amazon schon drin, auch wenn die Prüfung danach scheitert
     $entry = log_write($id . '-st-k' . $kid, ['status' => 'executed', 'value' => $v, 'previous' => $prev, 'message' => $msg]);
     if ($v === 'enabled') pr_set(['k' . $kid => null]); elseif ($why) pr_set(['k' . $kid => $why + ['at' => date('Y-m-d H:i')]]);
-    $warn = '';
+    $warn = ''; $off = []; $n = 0;
     if ($v === 'enabled') {
-        $off = [];
         $c = ads('POST', '/sb/v4/campaigns/list', SBC_MEDIA, ['campaignIdFilter' => ['include' => [(string)$o['campaignId']]]])['campaigns'][0] ?? null;
         if ($c && strtoupper((string)$c['state']) !== 'ENABLED') $off[] = 'die Kampagne';
         $g = ads('POST', '/sb/v4/adGroups/list', SBG_MEDIA, ['adGroupIdFilter' => ['include' => [(string)$o['adGroupId']]]])['adGroups'][0] ?? null;
         if ($g && strtoupper((string)$g['state']) !== 'ENABLED') $off[] = 'die Anzeigengruppe';
-        if ($off) $warn = 'Das Keyword ist an, läuft aber noch nicht: Bei Amazon ist ' . implode(' und ', $off) . ' pausiert. Beim Einschalten würden dort auch alle anderen aktiven Keywords laufen, deshalb bleibt das aus.';
+        if ($off && !empty($in['with_parent'])) {
+            foreach (['die Anzeigengruppe' => ['/sb/v4/adGroups', SBG_MEDIA, 'adGroups', 'adGroupId'], 'die Kampagne' => ['/sb/v4/campaigns', SBC_MEDIA, 'campaigns', 'campaignId']] as $what => [$path, $media, $k, $idk]) {
+                if (!in_array($what, $off, true)) continue;
+                $r = ads('PUT', $path, $media, [$k => [[$idk => (string)$o[$idk], 'state' => 'ENABLED']]]);
+                if (empty($r[$k]['success'])) fail('Amazon hat abgelehnt (' . $what . '): ' . json_encode($r[$k]['error'] ?? $r, JSON_UNESCAPED_UNICODE), 502);
+            }
+            $entry = log_write($id . '-st-k' . $kid, ['status' => 'executed', 'value' => $v, 'previous' => $prev, 'message' => $msg . ', ' . implode(' und ', $off) . ' mit eingeschaltet']);
+            $off = [];
+        }
+        if ($off) {
+            $all = sb_kw_call('GET', '/sb/keywords?stateFilter=enabled&count=1000&adGroupIdFilter=' . rawurlencode((string)$o['adGroupId']), null, 'application/vnd.sbkeyword.v3.2+json');
+            $n = count(array_filter($all, 'is_array'));
+            $warn = 'Das Keyword ist an, läuft aber noch nicht: Bei Amazon ist ' . implode(' und ', $off) . ' pausiert.';
+        }
     }
-    out(['ok' => true, 'entry' => $entry, 'warn' => $warn]);
+    out(['ok' => true, 'entry' => $entry, 'warn' => $warn, 'parent_off' => $off, 'keywords_on' => $n]);
 }
 if ($op === 'toggle') {
     if (($a['type'] ?? '') !== 'campaign_name') fail('Nur für Kampagnen');
