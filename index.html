@@ -702,6 +702,33 @@ async function renderBrand() {
   panel.innerHTML = h;
 }
 
+/* Test des Gebots-Rasters: je Zeitfenster statt 7 Tage vorher/nachher (24.–26.12. war die Werbung aus). Daten: data/grid_test.json (grid_test.py dash) */
+async function gridTestHtml(t) {
+  let g = null; try { g = await (await fetch('data/grid_test.json?ts=' + Date.now())).json(); } catch (e) {}
+  const pct = r => r && r.n && r.sales ? r.ads / r.sales * 100 : null, P = v => v == null ? '–' : v.toLocaleString('de-DE', { maximumFractionDigits: 0 }) + ' %';
+  const E = (r, k) => r && r.n ? fmtEur(r[k]) : '–', U = r => r && r.n ? r.units.toLocaleString('de-DE', { maximumFractionDigits: 1 }) : '–';
+  let tb = '', n = 0, auto = 'Noch keine Daten.';
+  if (g) {
+    n = g.now.days.length;
+    tb = g.base.rows.map((b, i) => { const a = g.now.rows[i], pb = pct(b), pa = pct(a), main = b.win === '18–24 Uhr', c = pa == null || pb == null ? '' : pa < pb - 1 ? 'var(--green)' : pa > pb + 1 ? 'var(--red)' : '';
+      return `<tr${main ? ' style="font-weight:700"' : ''}><td>${esc(b.win)}${b.win === '9–18 Uhr' ? ' <span class="hint">Kontrolle: hier kaum gesenkt</span>' : ''}</td><td class="num">${E(b, 'ads')}</td><td class="num">${E(a, 'ads')}</td><td class="num">${E(b, 'sales')}</td><td class="num">${E(a, 'sales')}</td><td class="num">${U(b)}</td><td class="num">${U(a)}</td><td class="num">${P(pb)}</td><td class="num"${c ? ` style="color:${c}"` : ''}>${P(pa)}</td></tr>`; }).join('');
+    const eb = pct(g.base.rows[2]), ea = pct(g.now.rows[2]), db = pct(g.base.rows[4]), da = pct(g.now.rows[4]), es = g.now.evening_share, eh = g.evening_share_12w;
+    if (n < 7 || ea == null || da == null || eb == null || db == null) auto = `Erst ${n} von 14 Testtagen. Erste Tendenz ab 7 Tagen.`;
+    else {
+      const rel = (ea / da) / (eb / db) - 1, lost = eh != null && es != null && es < eh - 4;
+      auto = `<b>${n < 14 ? 'Tendenz nach ' + n + ' Tagen' : 'Ergebnis'}:</b> ` + (lost ? 'Abends wird spürbar weniger verkauft als üblich – Senkung prüfen, eventuell zu stark.' : rel < -.1 ? 'Raster wirkt: Der Werbeanteil am Abend ist stärker gefallen als am Tag, ohne dass Verkäufe fehlen.' : rel > .1 ? 'Raster bringt abends keinen Vorteil: Der Werbeanteil ist dort im Vergleich zum Tag gestiegen.' : 'Kein klarer Unterschied zum Tag.');
+    }
+    auto += `<div style="margin-top:6px">Anteil der Verkäufe zwischen 18 und 24 Uhr: <b>${P(es)}</b> · Vergleichstage ${P(g.base.evening_share)} · üblich (12 Wochen) ${P(eh)}</div>`;
+  }
+  const col = t.status === 'läuft' ? '#f90' : t.status === 'abgeschlossen' ? 'var(--green)' : 'var(--muted)';
+  return `<details class="sec" open><summary><h2><span class="brt">▸</span>${esc(t.title)} <span class="hint">alle Artikel · ${esc(t.kind)} · ab ${fmtD(t.start)} bis ${fmtD(t.end)}</span> <span class="chg" style="background:none;border:1px solid ${col};color:${col}">${esc(t.status)}</span></h2></summary><div style="padding:0 14px 14px">
+    <div class="muted" style="font-size:13px;margin-bottom:8px"><b>Änderung:</b> ${esc(t.before)} → ${esc(t.after)} · <b>Erwartung:</b> ${esc(t.expected)}</div>
+    ${tb ? `<div class="tw"><table><tr><th rowspan="2">Zeitfenster</th><th class="num" colspan="2">Werbung/Tag</th><th class="num" colspan="2">Umsatz/Tag</th><th class="num" colspan="2">Stück/Tag</th><th class="num" colspan="2">Werbeanteil</th></tr><tr>${'<th class="num">vorher</th><th class="num">jetzt</th>'.repeat(4)}</tr>${tb}</table></div>` : ''}
+    <div class="reco" style="margin-top:10px;border-left-color:${col}">${auto}${t.verdict ? `<div style="margin-top:6px"><b>Fazit:</b> ${esc(t.verdict)}</div>` : ''}</div>
+    <div class="muted" style="font-size:13px;white-space:pre-wrap">${esc(t.notes)}${g ? '\nStand ' + esc(g.generated) : ''}</div>
+    <div style="margin-top:8px"><button class="btn" onclick="testDel('${t.id}')">Löschen</button></div></div></details>`;
+}
+
 async function renderTests(msg) {
   const panel = document.getElementById('panel');
   if (!TESTS || msg) { try { const r = await (await fetch('api.php?action=tests&ts=' + Date.now())).json(); TESTS = r.tests || []; } catch (e) { TESTS = []; } }
@@ -714,6 +741,7 @@ async function renderTests(msg) {
   const list = TESTS.slice().sort((a, b) => (a.status === 'läuft' ? 0 : 1) - (b.status === 'läuft' ? 0 : 1) || b.start.localeCompare(a.start));
   if (!list.length) h += `<div class="empty">Noch keine Tests angelegt.</div>`;
   for (const t of list) {
+    if (t.id === 't-gebots-raster-2912') { h += await gridTestHtml(t); continue; }
     const hp = Object.assign({ _key: t.product }, HIST.products[t.product] || {});
     const p = prods.find(x => x.key === t.product);
     const kws = (t.keywords ? t.keywords.split(',').map(s => s.trim()).filter(Boolean) : ((p && p.ranks && p.ranks.rows) || []).slice(0, 3).map(r => r.keyword));
